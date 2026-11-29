@@ -23,6 +23,9 @@ export function describeTotals(totals: CodeMapTotals): string {
 }
 
 export function describeFile(stats: FileStats): string {
+    if (stats.isDeleted) {
+        return ['deleted', `+${stats.added} -${stats.removed}`].join(' · ');
+    }
     const lines = stats.lines === null ? [] : [`lines: ${stats.lines}`];
     return [...lines, formatSize(stats.bytes), ...describeChanges(stats.added, stats.removed)].join(' · ');
 }

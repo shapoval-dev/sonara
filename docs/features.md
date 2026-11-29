@@ -22,7 +22,7 @@ See where the code of a project lives, the way a disk usage analyzer shows where
 
 - A tree of the project with the numbers always on the row: a folder shows `files: N · lines: X · size`, a file shows `lines: X · size`; a binary file shows its size only
 - Every git repository of the window gets its own row with its totals and its folders inside, the same repositories Source Control shows; with one repository its folders sit at the top. A repository nested in another one is counted in its own row only
-- Uncommitted changes are added as `+X -Y` lines against the last commit; a file that is not in git yet counts all its lines as added
+- Uncommitted changes are added as `+X -Y` lines against the last commit; a file that is not in git yet counts all its lines as added. A file deleted since the last commit stays in the tree as a red row `deleted · +0 -Y`, so its folder counts the removed lines; it adds nothing to the file count or the size
 - Counts the files git knows about plus new files that are not ignored; ignored folders such as `node_modules` stay out
 - The panel title carries the totals of all repositories together
 - Order by line count, largest first, or by name with folders first - the button in the panel title switches between them (`sonara.codeMap.sortBy`)

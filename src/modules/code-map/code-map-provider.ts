@@ -3,6 +3,7 @@ import { SonaraProject } from '../../shared/sonara-project';
 import { describeFile, describeTotals } from './code-map-format';
 import { CodeMapState } from './code-map-session';
 import { TreeExpansion } from '../../shared/tree-expansion';
+import { treeItemUri } from '../review/view/review-status-decorations';
 import { CodeMapFolder, CodeMapNode, CodeMapSort, CodeMapTotals, buildCodeMap, emptyTotals } from './code-map-tree';
 
 export interface CodeMapRepository {
@@ -126,6 +127,14 @@ export class CodeMapProvider implements vscode.TreeDataProvider<CodeMapItem>, vs
         }
         const item = new vscode.TreeItem(node.name, vscode.TreeItemCollapsibleState.None);
         item.id = `file:${node.project}:${node.path}`;
+        if (node.stats.isDeleted) {
+            item.contextValue = 'codeMapDeletedFile';
+            item.resourceUri = resourceUri ? treeItemUri(resourceUri.fsPath, 'D') : undefined;
+            item.iconPath = vscode.ThemeIcon.File;
+            item.description = describeFile(node.stats);
+            item.tooltip = `${node.path}\n${item.description}`;
+            return item;
+        }
         item.contextValue = 'codeMapFile';
         item.resourceUri = resourceUri;
         item.iconPath = vscode.ThemeIcon.File;

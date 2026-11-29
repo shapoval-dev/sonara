@@ -34,7 +34,9 @@ export function emptyTotals(): CodeMapTotals {
 }
 
 function addFile(totals: CodeMapTotals, stats: FileStats): void {
-    totals.files++;
+    if (!stats.isDeleted) {
+        totals.files++;
+    }
     totals.lines += stats.lines ?? 0;
     totals.bytes += stats.bytes;
     totals.added += stats.added;

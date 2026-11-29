@@ -11,6 +11,7 @@ export interface FileStats {
     lines: number | null;
     added: number;
     removed: number;
+    isDeleted: boolean;
 }
 
 export class CodeMapScanner {
@@ -30,10 +31,13 @@ export class CodeMapScanner {
         const changes = hasHead ? await this.git.uncommittedChanges() : new Map<string, LineChange>();
         const added = new Set(hasHead ? untracked : [...tracked, ...untracked]);
         const measures = await this.measure(Array.from(new Set([...tracked, ...untracked])));
-        return Array.from(measures, ([repoPath, measure]) => {
+        const present = Array.from(measures, ([repoPath, measure]): FileStats => {
             const change = added.has(repoPath) ? { added: measure.lines ?? 0, removed: 0 } : changes.get(repoPath) ?? NO_CHANGE;
-            return { path: repoPath, bytes: measure.bytes, lines: measure.lines, added: change.added, removed: change.removed };
+            return { path: repoPath, bytes: measure.bytes, lines: measure.lines, added: change.added, removed: change.removed, isDeleted: false };
         });
+        const deleted = Array.from(changes, ([repoPath, change]): FileStats => ({ path: repoPath, bytes: 0, lines: 0, added: change.added, removed: change.removed, isDeleted: true }))
+            .filter(stats => !measures.has(stats.path));
+        return [...present, ...deleted];
     }
 
     private async measure(repoPaths: readonly string[]): Promise<Map<string, FileMeasure>> {
