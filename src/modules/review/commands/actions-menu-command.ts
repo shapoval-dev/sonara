@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { LEVEL_LABELS, SHOWN_LEVELS, ReviewLevel } from '../types';
+import { LEVEL_LABELS, SHOWN_LEVELS_TOP_DOWN, ReviewLevel } from '../types';
 import { LevelContentNode, ReviewNode } from '../view/review-node';
 import { pickOne } from '../../../shared/quick-input';
 
@@ -25,7 +25,7 @@ function moveActions(node: LevelContentNode): ActionItem[] {
         actions.push({ label: `Move ${what}Down`, command: `${prefix}Down` });
     }
     actions.push(SEPARATOR);
-    for (const level of SHOWN_LEVELS) {
+    for (const level of SHOWN_LEVELS_TOP_DOWN) {
         if (level !== node.level) {
             actions.push({ label: `Move ${what}to ${LEVEL_LABELS[level]}`, command: `${prefix}To${levelSuffix(level)}` });
         }

@@ -1,4 +1,4 @@
-import { REVIEW_LEVELS, ReviewLevel } from '../types';
+import { REVIEW_LEVELS, ReviewLevel, SHOWN_LEVELS_TOP_DOWN } from '../types';
 import { CliError } from './cli-error';
 
 export const CLI_COMMANDS = ['levels', 'list', 'changes', 'show', 'diff', 'help'] as const;
@@ -19,7 +19,7 @@ Commands:
   diff <file> --level <level>     the changes of this level alone, as a unified diff
   help                            this text
 
-Levels, from the commit upwards: ${REVIEW_LEVELS.join(', ')}.
+Levels, from the top down: ${SHOWN_LEVELS_TOP_DOWN.join(', ')}.
 
 Options:
   --level <level>   the level a command works on
@@ -39,7 +39,7 @@ export class CliOptions {
 
     requireLevel(): ReviewLevel {
         if (!this.level) {
-            throw new CliError('usage', `"${this.command}" needs --level <${REVIEW_LEVELS.join('|')}>`);
+            throw new CliError('usage', `"${this.command}" needs --level <${SHOWN_LEVELS_TOP_DOWN.join('|')}>`);
         }
         return this.level;
     }
@@ -88,7 +88,7 @@ export class CliOptions {
             throw new CliError('usage', `"${command}" needs a file`);
         }
         if ((command === 'list' || command === 'show' || command === 'diff') && !level) {
-            throw new CliError('usage', `"${command}" needs --level <${REVIEW_LEVELS.join('|')}>`);
+            throw new CliError('usage', `"${command}" needs --level <${SHOWN_LEVELS_TOP_DOWN.join('|')}>`);
         }
         return new CliOptions(command, format, named.get('project') ?? null, file, level);
     }
@@ -99,7 +99,7 @@ export class CliOptions {
         }
         const level = REVIEW_LEVELS.find(candidate => candidate === value);
         if (!level) {
-            throw new CliError('unknown-level', `unknown level "${value}", use one of ${REVIEW_LEVELS.join(', ')}`);
+            throw new CliError('unknown-level', `unknown level "${value}", use one of ${SHOWN_LEVELS_TOP_DOWN.join(', ')}`);
         }
         return level;
     }
