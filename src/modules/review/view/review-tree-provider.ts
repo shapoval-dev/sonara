@@ -221,7 +221,7 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<ReviewNode>, 
     }
 
     selectionsOf(node: LevelContentNode): LevelSelection[] {
-        const files = node.type === 'level' ? node.entries.map(entry => ({ ...entry, level: node.level })) : collectFiles(node);
+        const files = collectFiles(node);
         return files.map(file => ({ repoPath: file.path, level: file.level, generation: file.generation }));
     }
 

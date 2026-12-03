@@ -57,7 +57,7 @@ export async function executeShowActions(node: ReviewNode | undefined, selection
     if (!node || node.type === 'repository') {
         return;
     }
-    const actions = node.type === 'level' ? moveActions(node) : [...moveActions(node), ...fileActions()];
+    const actions = node.type === 'level' ? [...moveActions(node), SEPARATOR, { label: 'Revert All Changes', command: 'sonara.review.revert' }] : [...moveActions(node), ...fileActions()];
     const picked = await pickOne(actions, { title: nodeTitle(node), placeHolder: 'Pick an action' });
     if (picked?.command) {
         await vscode.commands.executeCommand(picked.command, node, selection);

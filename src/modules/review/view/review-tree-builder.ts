@@ -84,6 +84,7 @@ export function collectFiles(node: ReviewNode): FileNode[] {
         case 'folder':
             return node.children.flatMap(child => collectFiles(child));
         case 'level':
+            return node.entries.map(entry => ({ ...entry, type: 'file', project: node.project, level: node.level }));
         case 'repository':
             return [];
     }

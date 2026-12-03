@@ -762,7 +762,7 @@
         },
         {
           "command": "sonara.review.revert",
-          "when": "view == sonara.review && viewItem =~ /^review(File|Folder)\\./",
+          "when": "view == sonara.review && viewItem =~ /^review(Level|File|Folder)\\./",
           "group": "5_modification@0"
         },
         {

@@ -42,7 +42,7 @@ export async function executeRevert(
         byProject.set(file.project, requests.set(file.path, layer));
     }
     if (byProject.size === 0) {
-        await vscode.window.showInformationMessage('Sonara Review: select a file or a folder to revert.');
+        await vscode.window.showInformationMessage('Sonara Review: select a level, a folder or a file to revert.');
         return;
     }
     for (const project of byProject.keys()) {
