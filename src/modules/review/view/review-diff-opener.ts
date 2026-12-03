@@ -35,7 +35,8 @@ export class ReviewDiffOpener {
             }
         }
         const before = LevelDocumentProvider.uriFor({ project, repoPath, level, side: 'before' });
-        const after = LevelDocumentProvider.uriFor({ project, repoPath, level, side: 'after' });
+        const after = await this.documents.workingFileFor(project, repoPath, level)
+            ?? LevelDocumentProvider.uriFor({ project, repoPath, level, side: 'after' });
         const title = `${path.posix.basename(repoPath)} (${LEVEL_LABELS[level]})`;
         const line = revealLine ?? await this.documents.firstChangeLine(project, repoPath, level);
         const single = await this.documents.sideToShow(project, repoPath, level);

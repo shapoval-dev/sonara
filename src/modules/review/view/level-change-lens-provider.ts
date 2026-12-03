@@ -24,7 +24,7 @@ export class LevelChangeLensProvider implements vscode.CodeLensProvider, vscode.
     }
 
     provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
-        const address = LevelDocumentProvider.parse(document.uri);
+        const address = this.documents.addressOf(document.uri);
         const shown = this.documents.shownDocument(document.uri);
         if (!address || address.side !== 'after' || !shown) {
             return [];

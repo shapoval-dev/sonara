@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { ReviewServices } from '../review-services';
 import { LevelDocument, REVIEW_LEVELS, ReviewLevel } from '../types';
+import { CONTENT_ENCODING } from '../model/segment-codec';
 import { LevelTextDecoder } from './level-text-decoder';
 
 export type LevelDocumentSide = 'before' | 'after';
@@ -13,6 +14,7 @@ export interface LevelDocumentAddress {
 }
 
 const DOCUMENT_CACHE_MS = 3000;
+const LEVEL_FILE_CONTEXT = 'sonara.review.levelDiffFile';
 
 export class LevelDocumentProvider implements vscode.TextDocumentContentProvider, vscode.Disposable {
     static readonly SCHEME = 'sonara-review';
@@ -25,12 +27,15 @@ export class LevelDocumentProvider implements vscode.TextDocumentContentProvider
     private readonly pending = new Map<string, Promise<LevelDocument | null>>();
     private readonly shown = new Map<string, LevelDocument>();
     private readonly decoder = new LevelTextDecoder();
+    private readonly workingFiles = new Map<string, LevelDocumentAddress>();
     private readonly subscription: vscode.Disposable;
 
     constructor(private readonly services: ReviewServices) {
         this.subscription = vscode.Disposable.from(
             services.onDidChange(() => this.refreshStale()),
             vscode.workspace.onDidCloseTextDocument(document => this.forget(document.uri)),
+            vscode.window.tabGroups.onDidChangeTabs(() => this.dropClosedWorkingFiles()),
+            vscode.window.onDidChangeActiveTextEditor(() => this.updateContext()),
         );
     }
 
@@ -51,6 +56,89 @@ export class LevelDocumentProvider implements vscode.TextDocumentContentProvider
             return null;
         }
         return { project, repoPath: uri.path.replace(/^\//, ''), level, side };
+    }
+
+    addressOf(uri: vscode.Uri): LevelDocumentAddress | null {
+        const address = LevelDocumentProvider.parse(uri);
+        if (address) {
+            return address;
+        }
+        const working = this.workingFiles.get(uri.toString());
+        return working && this.isDiffOpen(uri, working) ? working : null;
+    }
+
+    async workingFileFor(project: string, repoPath: string, level: ReviewLevel): Promise<vscode.Uri | null> {
+        const service = this.services.get(project);
+        const document = await this.request(project, repoPath, level);
+        if (!service || !document || document.isAfterMissing || document.binaryAfter) {
+            return null;
+        }
+        const fileUri = vscode.Uri.file(service.absolutePath(repoPath));
+        if (!await this.matchesDisk(fileUri, document)) {
+            return null;
+        }
+        this.workingFiles.set(fileUri.toString(), { project, repoPath, level, side: 'after' });
+        this.shown.set(fileUri.toString(), document);
+        return fileUri;
+    }
+
+    private async matchesDisk(fileUri: vscode.Uri, document: LevelDocument): Promise<boolean> {
+        const open = vscode.workspace.textDocuments.find(candidate => candidate.uri.toString() === fileUri.toString());
+        if (open?.isDirty) {
+            return false;
+        }
+        try {
+            const bytes = await vscode.workspace.fs.readFile(fileUri);
+            return Buffer.from(bytes).toString(CONTENT_ENCODING) === document.after;
+        } catch {
+            return false;
+        }
+    }
+
+    private isDiffOpen(uri: vscode.Uri, address: LevelDocumentAddress): boolean {
+        const key = uri.toString();
+        return vscode.window.tabGroups.all.some(group => group.tabs.some(tab => {
+            if (!(tab.input instanceof vscode.TabInputTextDiff) || tab.input.modified.toString() !== key) {
+                return false;
+            }
+            const original = LevelDocumentProvider.parse(tab.input.original);
+            return original?.project === address.project && original.repoPath === address.repoPath && original.level === address.level;
+        }));
+    }
+
+    private dropClosedWorkingFiles(): void {
+        for (const [key, address] of this.workingFiles) {
+            if (!this.isDiffOpen(vscode.Uri.parse(key), address)) {
+                this.workingFiles.delete(key);
+                this.shown.delete(key);
+            }
+        }
+        this.updateContext();
+    }
+
+    private updateContext(): void {
+        const uri = vscode.window.activeTextEditor?.document.uri;
+        const isWorkingFile = uri !== undefined && uri.scheme === 'file' && this.addressOf(uri) !== null;
+        void vscode.commands.executeCommand('setContext', LEVEL_FILE_CONTEXT, isWorkingFile);
+    }
+
+    private async refreshWorkingFiles(): Promise<void> {
+        let isChanged = false;
+        for (const [key, address] of [...this.workingFiles]) {
+            const fileUri = vscode.Uri.parse(key);
+            const document = await this.request(address.project, address.repoPath, address.level);
+            if (!document || !await this.matchesDisk(fileUri, document)) {
+                this.workingFiles.delete(key);
+                this.shown.delete(key);
+            } else {
+                this.shown.set(key, document);
+            }
+            isChanged = true;
+        }
+        if (isChanged) {
+            this.updateContext();
+            this.buildEmitter.fire(vscode.Uri.from({ scheme: LevelDocumentProvider.SCHEME, path: '/' }));
+        }
     }
 
     async provideTextDocumentContent(uri: vscode.Uri): Promise<string> {
@@ -126,6 +214,7 @@ export class LevelDocumentProvider implements vscode.TextDocumentContentProvider
     }
 
     private refreshStale(): void {
+        void this.refreshWorkingFiles();
         for (const document of vscode.workspace.textDocuments) {
             const address = LevelDocumentProvider.parse(document.uri);
             if (!address) {

@@ -85,7 +85,7 @@ export async function executeMoveChangeAtCursor(
     direction: ChangeMoveDirection,
 ): Promise<void> {
     const editor = vscode.window.activeTextEditor;
-    const address = editor ? LevelDocumentProvider.parse(editor.document.uri) : null;
+    const address = editor ? documents.addressOf(editor.document.uri) : null;
     if (!editor || !address) {
         await vscode.window.showInformationMessage('Sonara Review: open a level diff from the Review panel and place the cursor on a change.');
         return;

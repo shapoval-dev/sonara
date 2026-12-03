@@ -155,7 +155,7 @@ export function registerReviewModule(context: vscode.ExtensionContext, catalog: 
         documents,
         vscode.workspace.registerTextDocumentContentProvider(LevelDocumentProvider.SCHEME, documents),
         lenses,
-        vscode.languages.registerCodeLensProvider({ scheme: LevelDocumentProvider.SCHEME }, lenses),
+        vscode.languages.registerCodeLensProvider([{ scheme: LevelDocumentProvider.SCHEME }, { scheme: 'file' }], lenses),
         new ReviewStatusBar(services, FOCUS_COMMAND),
     );
 

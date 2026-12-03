@@ -575,12 +575,12 @@
       "editor/title": [
         {
           "command": "sonara.review.moveChangeUp",
-          "when": "resourceScheme == sonara-review",
+          "when": "resourceScheme == sonara-review || sonara.review.levelDiffFile",
           "group": "navigation@0"
         },
         {
           "command": "sonara.review.moveChangeDown",
-          "when": "resourceScheme == sonara-review",
+          "when": "resourceScheme == sonara-review || sonara.review.levelDiffFile",
           "group": "navigation@0"
         },
         {
@@ -869,15 +869,15 @@
         },
         {
           "command": "sonara.review.moveChangeUp",
-          "when": "resourceScheme == sonara-review"
+          "when": "resourceScheme == sonara-review || sonara.review.levelDiffFile"
         },
         {
           "command": "sonara.review.moveChangeDown",
-          "when": "resourceScheme == sonara-review"
+          "when": "resourceScheme == sonara-review || sonara.review.levelDiffFile"
         },
         {
           "command": "sonara.review.moveChangeToLevel",
-          "when": "resourceScheme == sonara-review"
+          "when": "resourceScheme == sonara-review || sonara.review.levelDiffFile"
         },
         {
           "command": "sonara.review.moveUp",
