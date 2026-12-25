@@ -109,11 +109,12 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<ReviewNode>, 
     private readonly emitter = new vscode.EventEmitter<ReviewNode | undefined>();
     readonly onDidChangeTreeData = this.emitter.event;
     private readonly disposables: vscode.Disposable[] = [];
+    private shownState = '';
     private readonly expansion = new TreeExpansion<ReviewNode>(expansionKey, node => this.getChildren(node));
 
     constructor(private readonly services: ReviewServices) {
         this.disposables.push(
-            services.onDidChange(() => this.refresh()),
+            services.onDidChange(() => this.refreshIfChanged()),
             vscode.workspace.onDidChangeConfiguration(event => {
                 if (event.affectsConfiguration('sonara.review.viewMode') || event.affectsConfiguration('sonara.review.compactFolders')) {
                     this.publishViewMode();
@@ -126,6 +127,27 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<ReviewNode>, 
 
     refresh(): void {
         this.emitter.fire(undefined);
+    }
+
+    private refreshIfChanged(): void {
+        const state = this.currentState();
+        if (state !== this.shownState) {
+            this.shownState = state;
+            this.refresh();
+        }
+    }
+
+    private currentState(): string {
+        const services = this.services.all();
+        const hasRepositoryRows = services.length > 1;
+        return JSON.stringify(services.map(service => [
+            service.project.uri.fsPath,
+            service.isActive(),
+            service.getIdleReason(),
+            hasRepositoryRows ? service.getTrackedLines() : null,
+            hasRepositoryRows ? linkedWorktreeOf(repositoryRootOf(service))?.branch : null,
+            service.getFiles().map(file => [file.path, file.signature]),
+        ]));
     }
 
     rememberExpanded(node: ReviewNode, isExpanded: boolean): void {

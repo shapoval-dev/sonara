@@ -2,6 +2,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { SonaraProject } from '../../shared/sonara-project';
 import { reviewDir } from '../../shared/project-layout';
+import { AppliedMove } from './frontiers/frontier-mover';
 import { GitCommandError } from './git/git-command-error';
 import { literal } from './git/diff-options';
 import { GitReader } from './git/git-reader';
@@ -11,8 +12,9 @@ import { describeGeneration } from './model/file-generation';
 import { ProgressRunner } from './progress-runner';
 import { ReviewEngine, createReviewEngine } from './review-engine';
 import { MISSING_MODE, modeOfState } from './model/file-state';
+import { OwnMoveTrail } from './model/own-move-trail';
 import { ReviewFileReverter, RevertLayer, RevertReport, RevertTarget } from './review-file-reverter';
-import { LevelMoveReport, LevelMoveRequest, LevelSelection, requestsFromSelections } from './review-level-mover';
+import { BacklogBlock, LevelMoveReport, LevelMoveRequest, LevelSelection, emptyReport, requestsFromSelections, requestsWithBacklog } from './review-level-mover';
 import { ReviewPasses } from './review-passes';
 import { ReviewStorageNotices } from './review-storage-notices';
 import { TrackedLines } from './tracked-lines';
@@ -67,6 +69,7 @@ export class ReviewService implements vscode.Disposable {
     private isFullPending = false;
     private isStashPending = false;
     private isDraining = false;
+    private readonly ownMoves = new OwnMoveTrail();
     private runningTasks = 0;
     private exclusive: Promise<void> = Promise.resolve();
     private engine: ReviewEngine | undefined;
@@ -280,11 +283,31 @@ export class ReviewService implements vscode.Disposable {
     }
 
     moveToLevel(selections: readonly LevelSelection[], target: ReviewLevel): Promise<LevelMoveReport> {
-        return this.runMove(requestsFromSelections(selections), target);
+        return this.moveOrTakeBacklogToNew(requestsFromSelections(selections), target);
+    }
+
+    moveWithBacklog(blocks: readonly BacklogBlock[], target: ReviewLevel): Promise<LevelMoveReport> {
+        return this.runMove(requestsWithBacklog(blocks), target);
+    }
+
+    private async moveOrTakeBacklogToNew(requests: readonly LevelMoveRequest[], target: ReviewLevel): Promise<LevelMoveReport> {
+        const report = await this.runMove(requests, target);
+        if (target !== 'new' || report.backlogBlocks.length === 0) {
+            return report;
+        }
+        this.logger.info(`Move to new repeated with the Backlog changes in the way: ${report.backlogBlocks.map(block => block.request.repoPath).join(', ')}`);
+        const settled = new Set(report.backlogBlocks.map(block => block.refusal));
+        const repeated = await this.moveWithBacklog(report.backlogBlocks, target);
+        return {
+            failures: [...report.failures, ...repeated.failures],
+            refusals: [...report.refusals.filter(refusal => !settled.has(refusal)), ...repeated.refusals],
+            stalePaths: [...report.stalePaths, ...repeated.stalePaths],
+            backlogBlocks: repeated.backlogBlocks,
+        };
     }
 
     async moveChange(change: LevelChangeReference, target: ReviewLevel): Promise<ChangeMoveResult> {
-        const report = await this.runMove([{
+        const report = await this.moveOrTakeBacklogToNew([{
             repoPath: change.repoPath,
             sourceLevel: change.level,
             changeIds: new Set([change.changeId]),
@@ -364,7 +387,7 @@ export class ReviewService implements vscode.Disposable {
     private async runMove(requests: readonly LevelMoveRequest[], target: ReviewLevel): Promise<LevelMoveReport> {
         const engine = this.engine;
         const passes = this.passes;
-        let report: LevelMoveReport = { failures: [], refusals: [], stalePaths: [] };
+        let report = emptyReport();
         if (!this.isStarted || !engine || !passes || requests.length === 0) {
             return report;
         }
@@ -375,24 +398,53 @@ export class ReviewService implements vscode.Disposable {
         await vscode.window.withProgress({ location, title: `Sonara Review: moving ${files} files to ${LEVEL_LABELS[target]}` }, async progress => {
             await this.runExclusive(async () => {
                 const startedAt = Date.now();
-                const result = await engine.mover.move(requests, target, message => progress.report({ message }));
+                const current = this.followOwnMoves(requests);
+                if (current.length === 0) {
+                    this.logger.info(`Move to ${target} skipped: an earlier move already took these changes off their level`);
+                    return;
+                }
+                const result = await engine.mover.move(current, target, message => progress.report({ message }));
                 report = result.report;
                 progress.report({ message: 'Refreshing the list' });
                 const rescan = new Set(passes.applyMoved(result.applied));
                 this.emitter.fire();
                 const settled = new Set(result.applied.filter(move => !rescan.has(move.repoPath)).map(move => move.repoPath));
                 (await passes.changedSince(result.applied)).forEach(repoPath => settled.delete(repoPath));
-                const refresh = Array.from(new Set(requests.map(request => request.repoPath))).filter(repoPath => !settled.has(repoPath));
+                const refresh = Array.from(new Set(current.map(request => request.repoPath))).filter(repoPath => !settled.has(repoPath));
                 const refreshedAt = Date.now();
                 if (refresh.length > 0) {
                     await passes.partial(refresh.map(repoPath => engine.scope.absolutePath(repoPath)), true);
                 }
+                this.noteOwnMoves(current, result.applied);
                 this.logger.info(`Move to ${target} finished in ${Date.now() - startedAt}ms: ${result.applied.length} files moved, ${settled.size} shown straight from the move, ${refresh.length} files rescanned in ${Date.now() - refreshedAt}ms`);
             });
         });
         this.emitter.fire();
         this.countLines(false, []);
         return report;
+    }
+
+    private followOwnMoves(requests: readonly LevelMoveRequest[]): LevelMoveRequest[] {
+        return requests.flatMap(request => {
+            const generation = request.changeIds ? null : this.ownMoves.latestAfter(request.repoPath, request.generation);
+            if (!generation) {
+                return [request];
+            }
+            const file = this.getFile(request.repoPath);
+            const isAlreadyMoved = file !== undefined && !file.atoms.some(state => state.level === request.sourceLevel);
+            return isAlreadyMoved ? [] : [{ ...request, generation }];
+        });
+    }
+
+    private noteOwnMoves(requests: readonly LevelMoveRequest[], applied: readonly AppliedMove[]): void {
+        const generations = new Map(requests.map(request => [request.repoPath, request.generation]));
+        for (const { repoPath } of applied) {
+            const from = generations.get(repoPath);
+            const to = this.getFile(repoPath)?.generation;
+            if (from && to && from.head === to.head && from.worktree === to.worktree) {
+                this.ownMoves.note(repoPath, from, to);
+            }
+        }
     }
 
     private queuePaths(repoPaths: readonly string[]): void {

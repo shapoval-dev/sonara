@@ -11,7 +11,7 @@ export interface MoveCommand {
 
 export type MoveOutcome =
     | { kind: 'moved'; generation: FileGeneration }
-    | { kind: 'refused'; message: string }
+    | { kind: 'refused'; message: string; backlogChangeIds: ReadonlySet<string> | null }
     | { kind: 'stale'; reason: string }
     | { kind: 'failed'; message: string };
 
@@ -33,8 +33,8 @@ export function unresolvedMessage(repoPath: string): string {
     return `${repoPath}: the merge conflict is not resolved. Resolve it and stage the result instead of unstaging.`;
 }
 
-export function refused(message: string): MoveOutcome {
-    return { kind: 'refused', message };
+export function refused(message: string, backlogChangeIds: ReadonlySet<string> | null = null): MoveOutcome {
+    return { kind: 'refused', message, backlogChangeIds };
 }
 
 export function stale(reason: string): MoveOutcome {

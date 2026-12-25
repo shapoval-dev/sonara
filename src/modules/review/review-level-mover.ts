@@ -12,6 +12,13 @@ export interface LevelMoveReport {
     failures: StageFailure[];
     refusals: string[];
     stalePaths: string[];
+    backlogBlocks: BacklogBlock[];
+}
+
+export interface BacklogBlock {
+    request: LevelMoveRequest;
+    backlogChangeIds: ReadonlySet<string>;
+    refusal: string;
 }
 
 export interface LevelMoveResult {
@@ -43,6 +50,17 @@ export function requestsFromSelections(selections: readonly LevelSelection[]): L
     return Array.from(requests.values());
 }
 
+export function emptyReport(): LevelMoveReport {
+    return { failures: [], refusals: [], stalePaths: [], backlogBlocks: [] };
+}
+
+export function requestsWithBacklog(blocks: readonly BacklogBlock[]): LevelMoveRequest[] {
+    return blocks.flatMap(({ request, backlogChangeIds }): LevelMoveRequest[] => [
+        { ...request, sourceLevel: 'backlog', changeIds: backlogChangeIds },
+        request,
+    ]);
+}
+
 export class ReviewLevelMover {
     constructor(
         private readonly mover: FrontierMover,
@@ -51,7 +69,7 @@ export class ReviewLevelMover {
     ) {}
 
     async move(requests: readonly LevelMoveRequest[], target: ReviewLevel, progress: MoveProgress): Promise<LevelMoveResult> {
-        const report: LevelMoveReport = { failures: [], refusals: [], stalePaths: [] };
+        const report = emptyReport();
         const applied = new Map<string, AppliedMove>();
         const stoppedPaths = new Set<string>();
         const chained = new Map<string, { from: FileGeneration; to: FileGeneration }>();
@@ -127,6 +145,9 @@ export class ReviewLevelMover {
             case 'refused':
                 this.logger.info(`Refusal: ${outcome.message}`);
                 report.refusals.push(outcome.message);
+                if (outcome.backlogChangeIds) {
+                    report.backlogBlocks.push({ request, backlogChangeIds: outcome.backlogChangeIds, refusal: outcome.message });
+                }
                 return;
             case 'failed':
                 stoppedPaths.add(request.repoPath);

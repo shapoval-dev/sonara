@@ -1,4 +1,4 @@
-import { RangeHunk, ReviewLevel, reviewLevelRank } from '../types';
+import { LineRange, RangeHunk, ReviewLevel, reviewLevelRank } from '../types';
 import { MISSING_MODE, REGULAR_MODE } from './file-state';
 import { LayerStack, moveLayerHunks } from './layer-stack';
 import { STAGED_RANK } from './level-ladder';
@@ -12,7 +12,7 @@ export interface StateLayers {
 
 export type StateMoveOutcome =
     | { kind: 'moved'; layers: StateLayers }
-    | { kind: 'conflict'; level: ReviewLevel }
+    | { kind: 'conflict'; level: ReviewLevel; blocking: LineRange[] | 'mode' }
     | { kind: 'dependent'; needs: 'content' | 'existence' };
 
 export interface StateMoveRequest {
@@ -53,7 +53,7 @@ export function planStateMove(content: LayerStack, modes: readonly string[], req
     if (isModeMoved) {
         const modeOutcome = moveLayerHunks(modeLayers(modes), request.source, request.target, [WHOLE_FILE_HUNK]);
         if (modeOutcome.kind === 'conflict') {
-            return modeOutcome;
+            return { ...modeOutcome, blocking: 'mode' };
         }
         movedModes = modeOutcome.layers.map(layer => (layer[0] ?? '\n').slice(0, -1));
     }

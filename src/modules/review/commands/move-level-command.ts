@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { LevelMoveReport, LevelSelection } from '../review-level-mover';
+import { BacklogBlock, LevelMoveReport, LevelSelection, emptyReport } from '../review-level-mover';
 import { ReviewService, inactiveMessage } from '../review-service';
 import { ReviewServices } from '../review-services';
 import { LEVEL_LABELS, ReviewLevel, SHOWN_LEVELS, SHOWN_LEVELS_TOP_DOWN } from '../types';
@@ -13,7 +13,7 @@ interface LevelPickItem<L extends ReviewLevel> extends vscode.QuickPickItem {
     level: L;
 }
 
-const NOTHING_MOVED: LevelMoveReport = { failures: [], refusals: [], stalePaths: [] };
+const MOVE_WITH_BACKLOG = 'Move with Backlog';
 
 export function shiftedLevel(level: ReviewLevel, direction: 'up' | 'down'): ReviewLevel | null {
     const rank = SHOWN_LEVELS.indexOf(level) + (direction === 'up' ? 1 : -1);
@@ -39,6 +39,12 @@ async function pickFrom<L extends ReviewLevel>(levels: readonly L[], current: L)
 
 export function pickLevel(current: ReviewLevel): Promise<ReviewLevel | null> {
     return pickFrom(SHOWN_LEVELS_TOP_DOWN, current);
+}
+
+interface BlockedMove {
+    service: ReviewService;
+    target: ReviewLevel;
+    blocks: readonly BacklogBlock[];
 }
 
 interface MoveBatch {
@@ -108,20 +114,45 @@ export async function executeMoveLevel(
         await vscode.window.showInformationMessage(`Sonara Review: nothing was moved, ${Array.from(new Set(skipped)).join('; ')}.`);
         return;
     }
-    const failures: string[] = [];
-    const refusals: string[] = [];
-    const stalePaths = new Set<string>();
+    const total = emptyReport();
+    const blocked: BlockedMove[] = [];
     for (const batch of batches.values()) {
         const report = await moveSelections(batch);
-        failures.push(...report.failures.map(failure => `${failure.path}: ${failure.message}`));
-        refusals.push(...report.refusals);
-        report.stalePaths.forEach(stalePath => stalePaths.add(stalePath));
+        mergeReport(total, report);
+        if (report.backlogBlocks.length > 0) {
+            blocked.push({ service: batch.service, target: batch.target, blocks: report.backlogBlocks });
+        }
     }
+    await showReport(total, blocked);
+}
+
+function mergeReport(total: LevelMoveReport, report: LevelMoveReport): void {
+    total.failures.push(...report.failures);
+    total.refusals.push(...report.refusals);
+    total.stalePaths.push(...report.stalePaths);
+}
+
+async function moveBlocked(blocked: readonly BlockedMove[]): Promise<void> {
+    const total = emptyReport();
+    for (const { service, target, blocks } of blocked) {
+        mergeReport(total, await service.moveWithBacklog(blocks, target));
+    }
+    await showReport(total, []);
+}
+
+async function showReport(report: LevelMoveReport, blocked: readonly BlockedMove[]): Promise<void> {
+    const failures = report.failures.map(failure => `${failure.path}: ${failure.message}`);
+    const refusals = report.refusals;
+    const stalePaths = new Set(report.stalePaths);
     if (failures.length > 0) {
         await vscode.window.showErrorMessage(`Sonara Review could not update the git stage for ${failures.join('; ')}`);
     }
     if (refusals.length > 0) {
-        await vscode.window.showWarningMessage(`Sonara Review did not move some changes. ${refusals.join(' ')}`);
+        const actions = blocked.length > 0 ? [MOVE_WITH_BACKLOG] : [];
+        const chosen = await vscode.window.showWarningMessage(`Sonara Review did not move some changes. ${refusals.join(' ')}`, ...actions);
+        if (chosen === MOVE_WITH_BACKLOG) {
+            await moveBlocked(blocked);
+        }
     }
     if (stalePaths.size > 0) {
         await vscode.window.showInformationMessage(

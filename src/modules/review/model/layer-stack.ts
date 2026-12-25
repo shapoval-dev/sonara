@@ -1,4 +1,4 @@
-import { RangeHunk, REVIEW_LEVELS, ReviewLevel, reviewLevelRank } from '../types';
+import { LineRange, RangeHunk, REVIEW_LEVELS, ReviewLevel, reviewLevelRank } from '../types';
 import { diffSegments, firstLineIndex, invertHunk, mapNewIndexToOld, spliceSegments } from './line-diff';
 import { rangesOverlap } from './range-overlap';
 
@@ -6,18 +6,18 @@ export type LayerStack = readonly (readonly string[])[];
 
 export type LayerMoveOutcome =
     | { kind: 'moved'; layers: string[][] }
-    | { kind: 'conflict'; level: ReviewLevel };
+    | { kind: 'conflict'; level: ReviewLevel; blocking: LineRange[] };
 
 export function levelHunks(layers: LayerStack, level: ReviewLevel): RangeHunk[] {
     const rank = reviewLevelRank(level);
     return diffSegments(layers[rank + 1], layers[rank]);
 }
 
-function oldRange(hunk: RangeHunk): { start: number; lines: number } {
+function oldRange(hunk: RangeHunk): LineRange {
     return { start: hunk.oldStart, lines: hunk.oldLines };
 }
 
-function newRange(hunk: RangeHunk): { start: number; lines: number } {
+export function newRange(hunk: RangeHunk): LineRange {
     return { start: hunk.newStart, lines: hunk.newLines };
 }
 
@@ -31,8 +31,9 @@ function moveUp(layers: LayerStack, source: number, target: number, selected: re
         let mapped: RangeHunk[] = [...selected];
         if (boundary > source + 1) {
             const relation = diffSegments(layers[boundary], layers[source + 1]);
-            if (relation.some(link => selected.some(hunk => rangesOverlap(newRange(link), oldRange(hunk))))) {
-                return { kind: 'conflict', level: REVIEW_LEVELS[boundary - 1] };
+            const blocking = relation.filter(link => selected.some(hunk => rangesOverlap(newRange(link), oldRange(hunk))));
+            if (blocking.length > 0) {
+                return { kind: 'conflict', level: REVIEW_LEVELS[boundary - 1], blocking: blocking.map(newRange) };
             }
             mapped = selected.map(hunk => withOldIndex(
                 hunk,
@@ -51,8 +52,9 @@ function moveDown(layers: LayerStack, source: number, target: number, selected: 
         let mapped: RangeHunk[] = reverted;
         if (boundary < source) {
             const relation = diffSegments(layers[source], layers[boundary]);
-            if (relation.some(link => reverted.some(hunk => rangesOverlap(oldRange(link), oldRange(hunk))))) {
-                return { kind: 'conflict', level: REVIEW_LEVELS[boundary] };
+            const blocking = relation.filter(link => reverted.some(hunk => rangesOverlap(oldRange(link), oldRange(hunk))));
+            if (blocking.length > 0) {
+                return { kind: 'conflict', level: REVIEW_LEVELS[boundary], blocking: blocking.map(newRange) };
             }
             mapped = reverted.map(hunk => withOldIndex(
                 hunk,

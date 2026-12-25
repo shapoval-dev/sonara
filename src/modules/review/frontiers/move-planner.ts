@@ -3,11 +3,13 @@ import type { IndexTarget } from '../git/index-target';
 import type { WorktreeState } from '../git/worktree-file';
 import { recordId, staleReason } from '../model/file-generation';
 import { MISSING_MODE, contentHash, sha256 } from '../model/file-state';
+import { newRange } from '../model/layer-stack';
 import { STAGED_RANK } from '../model/level-ladder';
+import { rangesOverlap } from '../model/range-overlap';
 import { toBuffer } from '../model/segment-codec';
 import { StateLayers, WHOLE_FILE_HUNK, planStateMove } from '../model/state-move-planner';
 import { textBlobReferences } from '../store/record-codec';
-import { FileGeneration, FrontierRecord, RangeHunk, ReviewAtomState, reviewLevelRank } from '../types';
+import { FileGeneration, FrontierRecord, LineRange, RangeHunk, ReviewAtomState, reviewLevelRank } from '../types';
 import { BinaryCopy, FileStack, buildFileStack, encodeStack, layerHash } from './file-stack';
 import { BlobContents } from './frontier-encoding';
 import { gitAtoms, levelChanges, stackAtoms } from './level-changes';
@@ -132,6 +134,16 @@ function finish(input: MovePlanInput, stack: FileStack, record: FrontierRecord |
     };
 }
 
+function blockingBacklogChanges(path: string, stack: FileStack, blocking: readonly LineRange[] | 'mode'): ReadonlySet<string> {
+    const isBlocking = (range: RangeHunk | null): boolean => {
+        if (range === null) {
+            return blocking === 'mode' || stack.kind === 'opaque';
+        }
+        return blocking !== 'mode' && blocking.some(blocked => rangesOverlap(blocked, newRange(range)));
+    };
+    return new Set(levelChanges(path, stack, 'backlog').filter(change => isBlocking(change.range)).map(change => change.id));
+}
+
 export function planMove(input: MovePlanInput): MovePlan {
     const { command, head, pair } = input;
     const { file, source, generation } = command;
@@ -165,7 +177,8 @@ export function planMove(input: MovePlanInput): MovePlan {
     const isModeIncluded = stack.kind === 'opaque' || selected.some(change => change.range === null);
     const planned = planStateMove(stack.content, stack.modes, { source, target: command.target, hunks, isModeIncluded, isCarryAllowed: stack.kind === 'text' }, stack.isEmpty);
     if (planned.kind === 'conflict') {
-        return outcome(refused(conflictMessage(file.path, planned.level)));
+        const backlogChangeIds = planned.level === 'backlog' ? blockingBacklogChanges(file.path, stack, planned.blocking) : null;
+        return outcome(refused(conflictMessage(file.path, planned.level), backlogChangeIds));
     }
     if (planned.kind === 'dependent') {
         return outcome(refused(dependentMessage(file.path, planned.needs)));
