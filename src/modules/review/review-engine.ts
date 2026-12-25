@@ -1,4 +1,5 @@
 import { ComputePool } from './compute/compute-pool';
+import { BinaryCopyWriter } from './frontiers/binary-copy-writer';
 import { BulkEvaluator } from './frontiers/bulk-evaluator';
 import { FileStackBuilder } from './frontiers/file-stack-builder';
 import { FrontierEvaluator } from './frontiers/frontier-evaluator';
@@ -10,6 +11,7 @@ import { MoveRecovery } from './frontiers/move-recovery';
 import { SpecialFileMover } from './frontiers/special-file-mover';
 import { BlobHasher } from './git/blob-hasher';
 import { ChangeScanner } from './git/change-scanner';
+import { ContentDigests } from './git/content-digests';
 import { ContentLoader } from './git/content-loader';
 import { ConversionProbe } from './git/conversion-probe';
 import { GitReader } from './git/git-reader';
@@ -59,10 +61,12 @@ export function createReviewEngine(options: ReviewEngineOptions): ReviewEngine {
     const scope = new ReviewScope(options.folderPath, repoRoot);
     const reader = new GitReader(repoRoot, logger, gitPath);
     const gitState = new GitRepositoryState(reader, repoRoot);
-    const loader = new ContentLoader(reader, gitState, repoRoot);
+    const digests = new ContentDigests();
+    const loader = new ContentLoader(reader, gitState, repoRoot, digests);
     const repository = new FrontierRepository(store, blobs);
     const probe = new ConversionProbe(reader);
-    const snapshots = new SnapshotBatchLoader(reader, new ObjectBatchReader(reader, probe), loader, scope.projectPrefix);
+    const objects = new ObjectBatchReader(reader, probe);
+    const snapshots = new SnapshotBatchLoader(reader, objects, loader, scope.projectPrefix, digests);
     const pool = new ComputePool(logger);
     const indexGit = new IndexGit(repoRoot, gitPath, logger);
     const journal = new MoveJournal(options.reviewRoot);
@@ -70,12 +74,15 @@ export function createReviewEngine(options: ReviewEngineOptions): ReviewEngine {
     const committer = new MoveCommitter(repository, store, blobs, journal, recovery, snapshots, gitState, indexGit, scope.projectPrefix, logger);
     const stashReader = new StashReader(reader, loader, gitState);
     const stacks = new FileStackBuilder(loader, blobs);
+    const absolutePath = (repoPath: string): string => loader.absolutePath(repoPath);
     const frontierMover = new FrontierMover(
         snapshots,
         new SpecialFileMover(reader, loader, logger),
         repository,
         blobs,
-        new BlobHasher(indexGit, probe),
+        new BlobHasher(indexGit, probe, absolutePath),
+        new BinaryCopyWriter(blobs, objects, absolutePath),
+        digests,
         pool,
         committer,
         gitState,
@@ -88,7 +95,7 @@ export function createReviewEngine(options: ReviewEngineOptions): ReviewEngine {
         scanner: new ChangeScanner(reader, loader, gitState, scope.reviewRepoPath),
         evaluator: new FrontierEvaluator(stacks),
         bulkEvaluator: new BulkEvaluator(snapshots, blobs, pool),
-        synchronizer: new FrontierSynchronizer(loader, gitState, repository, new LegacyRecordMigrator(reader, loader, repository, blobs), stashReader, stacks, logger),
+        synchronizer: new FrontierSynchronizer(loader, gitState, repository, new LegacyRecordMigrator(reader, loader, repository, blobs), stashReader, stacks, snapshots, logger),
         mover: new ReviewLevelMover(frontierMover, logger, options.getFile),
         repository,
         recovery,

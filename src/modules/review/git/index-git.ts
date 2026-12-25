@@ -6,11 +6,12 @@ function isAllowed(args: readonly string[]): boolean {
     switch (subcommand) {
         case 'hash-object':
             return (rest.length === 3 && rest[0] === '-w' && rest[1] === '--stdin' && (rest[2] === '--no-filters' || rest[2].startsWith('--path=')))
-                || (rest.length === 3 && rest[0] === '-w' && rest[1] === '--no-filters' && rest[2] === '--stdin-paths');
+                || (rest.length === 3 && rest[0] === '-w' && rest[1] === '--no-filters' && rest[2] === '--stdin-paths')
+                || (rest.length === 2 && rest[0] === '-w' && rest[1] === '--stdin-paths');
         case 'ls-files':
             return rest.length >= 5 && rest[0] === '-s' && rest[1] === '-v' && rest[2] === '-z' && rest[3] === '--';
         case 'update-index':
-            return rest.length === 2 && rest[0] === '-z' && rest[1] === '--index-info';
+            return rest.length === 2 && ((rest[0] === '-z' && rest[1] === '--index-info') || (rest[0] === '-q' && rest[1] === '--refresh'));
         default:
             return false;
     }
@@ -23,13 +24,13 @@ export class IndexGit {
         private readonly logger: ReviewLogger,
     ) {}
 
-    async run(args: readonly string[], env: Readonly<Record<string, string>>, stdin: Buffer | null): Promise<Buffer> {
+    async run(args: readonly string[], env: Readonly<Record<string, string>>, stdin: Buffer | null, allowedExitCodes: readonly number[] = [0]): Promise<Buffer> {
         if (!isAllowed(args)) {
             throw new Error(`Sonara Review: git ${args.join(' ')} is not allowed for index writes`);
         }
         const startedAt = Date.now();
         try {
-            const result = await runGit(this.gitPath, this.repoRoot, args, { env, stdin: stdin ?? undefined });
+            const result = await runGit(this.gitPath, this.repoRoot, args, { env, stdin: stdin ?? undefined, allowedExitCodes });
             this.logger.debug(`index write: git ${summarizeGitArgs(args)} exit=0 ${Date.now() - startedAt}ms`);
             return result.stdout;
         } catch (error) {

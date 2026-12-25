@@ -1,3 +1,4 @@
+import { constants } from 'fs';
 import * as fs from 'fs/promises';
 import * as path from 'path';
 import { sha256 } from '../model/file-state';
@@ -33,6 +34,45 @@ export class ReviewBlobStore {
         } catch {
             return false;
         }
+    }
+
+    async hasSized(hash: string, size: number): Promise<boolean> {
+        try {
+            return (await fs.stat(path.join(this.blobsRoot, hash))).size === size;
+        } catch {
+            return false;
+        }
+    }
+
+    async copyFrom(source: string, hash: string, isUnchanged: () => Promise<boolean>): Promise<boolean> {
+        await fs.mkdir(this.blobsRoot, { recursive: true });
+        const temporary = this.temporaryPath(hash);
+        try {
+            await fs.copyFile(source, temporary, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+            await fs.chmod(temporary, 0o644);
+            const handle = await fs.open(temporary, 'r+');
+            try {
+                await handle.sync();
+            } finally {
+                await handle.close();
+            }
+            if (!(await isUnchanged())) {
+                return false;
+            }
+            await fs.rename(temporary, path.join(this.blobsRoot, hash));
+            return true;
+        } catch (error) {
+            if (isErrorCode(error, 'ENOENT')) {
+                return false;
+            }
+            throw error;
+        } finally {
+            await fs.rm(temporary, { force: true });
+        }
+    }
+
+    private temporaryPath(hash: string): string {
+        return path.join(this.blobsRoot, `.${hash}.${process.pid}.${Date.now()}.tmp`);
     }
 
     async read(hash: string): Promise<Buffer> {
@@ -74,7 +114,7 @@ export class ReviewBlobStore {
             }
         }
         await fs.mkdir(this.blobsRoot, { recursive: true });
-        const temporary = path.join(this.blobsRoot, `.${hash}.${process.pid}.${Date.now()}.tmp`);
+        const temporary = this.temporaryPath(hash);
         const handle = await fs.open(temporary, 'wx');
         try {
             await handle.writeFile(content);

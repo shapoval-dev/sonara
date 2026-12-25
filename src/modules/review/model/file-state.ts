@@ -32,8 +32,8 @@ export function contentHash(content: Buffer | null): string {
     return content === null ? EMPTY_CONTENT_HASH : sha256(content);
 }
 
-export function fileStateId(mode: string, content: Buffer | null): string {
-    return mode === MISSING_MODE ? MISSING_MODE : `${mode}:${contentHash(content)}`;
+export function fileStateId(mode: string, hash: string): string {
+    return mode === MISSING_MODE ? MISSING_MODE : `${mode}:${hash}`;
 }
 
 export function indexStateId(mode: string, objectId: string): string {

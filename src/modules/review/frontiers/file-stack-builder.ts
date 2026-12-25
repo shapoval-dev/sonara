@@ -1,4 +1,4 @@
-import { ContentLoader } from '../git/content-loader';
+import { ContentLoader, FileSnapshot } from '../git/content-loader';
 import { textBlobReferences } from '../store/record-codec';
 import { ReviewBlobStore } from '../store/review-blob-store';
 import { FrontierRecord, ScannedFile } from '../types';
@@ -10,8 +10,8 @@ export class FileStackBuilder {
         private readonly blobs: ReviewBlobStore,
     ) {}
 
-    async build(file: ScannedFile, head: string, record: FrontierRecord | null): Promise<FileStack> {
-        const snapshot = await this.loader.snapshot(file.path, head);
+    async build(file: ScannedFile, head: string, record: FrontierRecord | null, loaded: FileSnapshot | null = null): Promise<FileStack> {
+        const snapshot = loaded ?? await this.loader.snapshot(file.path, head);
         const blobs = new Map<string, Buffer>();
         if (record?.kind === 'text' && file.kind !== 'opaque') {
             for (const hash of textBlobReferences(record)) {

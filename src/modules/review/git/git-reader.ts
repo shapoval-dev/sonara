@@ -46,15 +46,20 @@ export class GitReader {
         const decoder = new StringDecoder('utf8');
         let pending = '';
         const emit = (text: string): void => {
-            pending += text;
-            let index = pending.indexOf(separator);
-            let offset = 0;
-            while (index >= 0) {
-                onRecord(pending.slice(offset, index));
-                offset = index + 1;
-                index = pending.indexOf(separator, offset);
+            let index = text.indexOf(separator);
+            if (index < 0) {
+                pending += text;
+                return;
             }
-            pending = pending.slice(offset);
+            onRecord(pending + text.slice(0, index));
+            let offset = index + 1;
+            index = text.indexOf(separator, offset);
+            while (index >= 0) {
+                onRecord(text.slice(offset, index));
+                offset = index + 1;
+                index = text.indexOf(separator, offset);
+            }
+            pending = text.slice(offset);
         };
         try {
             const result = await runGit(this.gitPath, this.cwd, args, { allowedExitCodes, stdin, onStdout: chunk => emit(decoder.write(chunk)) });

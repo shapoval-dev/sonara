@@ -4,12 +4,12 @@ import { mapLimit } from '../model/map-limit';
 import { FileChange, Hunk, ScannedFile, ScannedFileKind } from '../types';
 import { ContentLoader, gitlinkWorktreeState } from './content-loader';
 import { DiffParser, RawEntry } from './diff-parser';
+import { digestOf } from './content-digests';
 import { DIFF_FLAGS } from './diff-options';
 import { GitRepositoryState } from './git-repository-state';
 import { GitReader } from './git-reader';
 import { WorktreeState } from './worktree-file';
 
-const BINARY_PROBE_BYTES = 8000;
 const FILE_READ_CONCURRENCY = 16;
 const ABSENT_MODE = '000000';
 const SHA1_EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
@@ -39,11 +39,11 @@ function kindOf(changes: readonly (FileChange | undefined)[], modes: readonly (s
 }
 
 function isOpaqueContent(worktree: WorktreeState): boolean {
-    return worktree.mode === SYMLINK_MODE || (worktree.content !== null && worktree.content.subarray(0, BINARY_PROBE_BYTES).includes(0));
+    return worktree.mode === SYMLINK_MODE || worktree.isBinary;
 }
 
-function wholeFileHunk(content: Buffer): Hunk[] {
-    const text = content.toString('utf8');
+function wholeFileHunk(content: Buffer | null): Hunk[] {
+    const text = content?.toString('utf8') ?? '';
     const lines = splitWorkingLines(text);
     if (lines.length === 0) {
         return [];
@@ -139,7 +139,7 @@ export class ChangeScanner {
         if (worktree?.state === UNREADABLE_STATE) {
             return { ...base, kind: 'special', newHunks: unstagedChange?.hunks ?? [], hasNewChange: unstagedChange !== undefined || isAlsoUntracked };
         }
-        if (isAlsoUntracked && worktree && worktree.content !== null) {
+        if (isAlsoUntracked && worktree && worktree.mode !== MISSING_MODE) {
             const isOpaque = isOpaqueContent(worktree) || kindOf([stagedChange], modes) === 'opaque';
             return { ...base, kind: isOpaque ? 'opaque' : 'text', newHunks: isOpaque ? [] : wholeFileHunk(worktree.content), hasNewChange: true };
         }
@@ -169,7 +169,7 @@ export class ChangeScanner {
         if (worktree.state === UNREADABLE_STATE) {
             return { ...base, kind: 'special', newHunks: [], worktreeState: worktree.state, isUnreadable: true };
         }
-        if (worktree.content === null) {
+        if (worktree.mode === MISSING_MODE) {
             return null;
         }
         const isOpaque = isOpaqueContent(worktree);
@@ -183,9 +183,9 @@ export class ChangeScanner {
 
     private async readWorktree(repoPath: string, indexMode: string | null): Promise<WorktreeState> {
         try {
-            return await this.loader.worktree(repoPath, indexMode);
+            return await this.loader.digestedWorktree(repoPath, indexMode);
         } catch {
-            return { mode: MISSING_MODE, content: null, state: UNREADABLE_STATE, stamp: UNREADABLE_STATE };
+            return { mode: MISSING_MODE, content: null, isBinary: false, ...digestOf(null), state: UNREADABLE_STATE, stamp: UNREADABLE_STATE };
         }
     }
 }

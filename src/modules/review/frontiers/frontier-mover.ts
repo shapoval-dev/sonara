@@ -1,8 +1,10 @@
 import { ComputePool } from '../compute/compute-pool';
 import { ComputeTask } from '../compute/compute-tasks';
-import { BlobHasher } from '../git/blob-hasher';
+import { BlobHashRequest, BlobHasher } from '../git/blob-hasher';
+import { ContentDigests } from '../git/content-digests';
 import { GitRepositoryState } from '../git/git-repository-state';
 import { IndexTarget } from '../git/index-target';
+import { objectKey } from '../git/object-batch-reader';
 import { GitEntries, SnapshotBatchLoader } from '../git/snapshot-batch-loader';
 import { ReviewLogger } from '../logging/review-logger';
 import { describeGeneration, recordId } from '../model/file-generation';
@@ -12,15 +14,20 @@ import { textBlobReferences } from '../store/record-codec';
 import { RecordPair } from '../store/review-state-store';
 import { ReviewBlobStore } from '../store/review-blob-store';
 import { ReviewStorageError } from '../store/review-storage-error';
-import { FileGeneration, FrontierRecord, ReviewAtomState } from '../types';
+import { FileGeneration, FrontierRecord, ReviewAtomState, opaquePathsOf } from '../types';
+import { BinaryCopyWriter } from './binary-copy-writer';
 import { FrontierRepository } from './frontier-repository';
 import { CommitEntry, MoveCommitter } from './move-committer';
-import { MoveCommand, MoveOutcome, refused } from './move-outcome';
+import { MoveCommand, MoveOutcome, refused, stale } from './move-outcome';
 import { PlannedChange } from './move-planner';
 import { SpecialFileMover } from './special-file-mover';
 
 const PREPARE_CHUNK = 400;
 const BLOB_WRITE_CONCURRENCY = 16;
+const CHANGED_FILE = 'changed';
+const CHANGED_FILE_REASON = 'the working file changed';
+
+type ResolvedTarget = { mode: string; objectId: string | null } | typeof CHANGED_FILE | null;
 
 export interface AppliedMove {
     repoPath: string;
@@ -72,6 +79,8 @@ export class FrontierMover {
         private readonly repository: FrontierRepository,
         private readonly blobs: ReviewBlobStore,
         private readonly hasher: BlobHasher,
+        private readonly copies: BinaryCopyWriter,
+        private readonly digests: ContentDigests,
         private readonly pool: ComputePool,
         private readonly committer: MoveCommitter,
         private readonly gitState: GitRepositoryState,
@@ -136,6 +145,10 @@ export class FrontierMover {
                 outcomes.set(command, move.outcome);
             } else if (move.indexTarget) {
                 const [indexWrite] = await this.resolveTargets([{ repoPath: command.file.path, target: move.indexTarget }]);
+                if (indexWrite === CHANGED_FILE) {
+                    outcomes.set(command, stale(CHANGED_FILE_REASON));
+                    continue;
+                }
                 prepared.push({
                     command,
                     entry: { repoPath: command.file.path, generation: move.generation, expectedRecordId: null, isRecordChanged: false, record: null, blobHashes: [], indexWrite },
@@ -166,7 +179,7 @@ export class FrontierMover {
         times: PhaseTimes,
     ): Promise<void> {
         let phaseStartedAt = Date.now();
-        const loads = await this.snapshots.load(commands.map(command => command.file.path), head, entries);
+        const loads = await this.snapshots.load(commands.map(command => command.file.path), head, opaquePathsOf(commands.map(command => command.file)), entries);
         times.snapshots += elapsedSince(phaseStartedAt);
         phaseStartedAt = Date.now();
         const contents = await this.blobs.readMany(commands.flatMap(command => acceptedVersions(command, pairs.get(command.file.path), head)));
@@ -207,9 +220,17 @@ export class FrontierMover {
             }
         });
         await this.writeBlobs(changes.flatMap(item => item.change.newBlobs), written);
-        const targets = await this.resolveTargets(changes.map(item => ({ repoPath: item.command.file.path, target: item.change.indexTarget })));
+        const [changedCopies, targets] = await Promise.all([
+            this.copies.write(changes.flatMap(item => item.change.newCopies)),
+            this.resolveTargets(changes.map(item => ({ repoPath: item.command.file.path, target: item.change.indexTarget }))),
+        ]);
         changes.forEach((item, position) => {
             const change = item.change;
+            const indexWrite = targets[position];
+            if (indexWrite === CHANGED_FILE || change.newCopies.some(copy => changedCopies.has(copy.hash))) {
+                outcomes.set(item.command, stale(CHANGED_FILE_REASON));
+                return;
+            }
             this.logger.debug(`Move ${item.command.file.path}: ${change.changeCount} changes, record rewritten: ${change.isRecordChanged}, index write: ${change.indexTarget !== null}`);
             prepared.push({
                 command: item.command,
@@ -220,7 +241,7 @@ export class FrontierMover {
                     isRecordChanged: change.isRecordChanged,
                     record: change.record,
                     blobHashes: change.record ? textBlobReferences(change.record) : [],
-                    indexWrite: targets[position],
+                    indexWrite,
                 },
                 atoms: change.atoms,
                 stamp: item.stamp,
@@ -243,8 +264,13 @@ export class FrontierMover {
         });
     }
 
-    private async resolveTargets(items: readonly { repoPath: string; target: IndexTarget | null }[]): Promise<({ mode: string; objectId: string | null } | null)[]> {
-        const blobs = items.flatMap(item => item.target?.kind === 'blob' ? [{ repoPath: item.repoPath, mode: item.target.mode, content: item.target.content }] : []);
+    private async resolveTargets(items: readonly { repoPath: string; target: IndexTarget | null }[]): Promise<ResolvedTarget[]> {
+        const blobs = items.flatMap(({ repoPath, target }): BlobHashRequest[] => {
+            if (target?.kind === 'blob') {
+                return [{ repoPath, mode: target.mode, source: { kind: 'bytes', content: target.content } }];
+            }
+            return target?.kind === 'file' ? [{ repoPath, mode: target.mode, source: { kind: 'file', stamp: target.stamp, size: target.size } }] : [];
+        });
         const objectIds = await this.hasher.hashMany(blobs);
         let next = 0;
         return items.map(item => {
@@ -258,7 +284,16 @@ export class FrontierMover {
                 case 'object':
                     return { mode: target.mode, objectId: target.objectId };
                 case 'blob':
-                    return { mode: target.mode, objectId: objectIds[next++] };
+                case 'file': {
+                    const objectId = objectIds[next++];
+                    if (!objectId) {
+                        return CHANGED_FILE;
+                    }
+                    if (target.kind === 'file') {
+                        this.digests.rememberObject(objectKey({ repoPath: item.repoPath, mode: target.mode, objectId }), { hash: target.hash, size: target.size });
+                    }
+                    return { mode: target.mode, objectId };
+                }
             }
         });
     }

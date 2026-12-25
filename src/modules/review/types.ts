@@ -67,6 +67,10 @@ export interface ScannedFile {
     isUnreadable: boolean;
 }
 
+export function opaquePathsOf(files: readonly ScannedFile[]): ReadonlySet<string> {
+    return new Set(files.filter(file => file.kind === 'opaque').map(file => file.path));
+}
+
 export interface LineRange {
     start: number;
     lines: number;

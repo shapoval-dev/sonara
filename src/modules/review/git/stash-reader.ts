@@ -51,7 +51,7 @@ export class StashReader {
         for (const tree of trees) {
             const side = await this.loader.treeSide(repoPath, tree);
             if (side.mode !== MISSING_MODE) {
-                return fileStateId(side.mode, side.content) === worktreeState;
+                return fileStateId(side.mode, side.hash) === worktreeState;
             }
         }
         return worktreeState === MISSING_MODE;

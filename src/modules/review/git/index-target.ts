@@ -1,6 +1,7 @@
 export type IndexTarget =
     | { kind: 'remove' }
     | { kind: 'blob'; mode: string; content: Buffer }
+    | { kind: 'file'; mode: string; stamp: string; hash: string; size: number }
     | { kind: 'object'; mode: string; objectId: string };
 
 export interface IndexWrite {

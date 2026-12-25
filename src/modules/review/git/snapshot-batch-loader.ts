@@ -1,6 +1,7 @@
-import { GITLINK_MODE, MISSING_MODE, UNMERGED_STATE } from '../model/file-state';
+import { GITLINK_MODE, UNMERGED_STATE } from '../model/file-state';
 import { mapLimit } from '../model/map-limit';
-import { ContentLoader, FileSnapshot, GitSide, IndexEntry, IndexSide } from './content-loader';
+import { ContentDigests, digestOf } from './content-digests';
+import { ContentLoader, FileSnapshot, GitSide, IndexEntry, IndexSide, MISSING_SIDE } from './content-loader';
 import { chunkPathspecs, literal } from './diff-options';
 import { GitReader } from './git-reader';
 import { EMPTY_TREE } from './git-repository-state';
@@ -24,6 +25,7 @@ export class SnapshotBatchLoader {
         private readonly objects: ObjectBatchReader,
         private readonly loader: ContentLoader,
         private readonly projectPrefix: string,
+        private readonly digests: ContentDigests,
     ) {}
 
     async entries(repoPaths: readonly string[], head: string): Promise<GitEntries> {
@@ -32,7 +34,7 @@ export class SnapshotBatchLoader {
         return { head: headEntries, index: indexEntries };
     }
 
-    async load(repoPaths: readonly string[], head: string, known: GitEntries | null = null): Promise<Map<string, SnapshotLoad>> {
+    async load(repoPaths: readonly string[], head: string, opaquePaths: ReadonlySet<string>, known: GitEntries | null = null): Promise<Map<string, SnapshotLoad>> {
         const paths = Array.from(new Set(repoPaths));
         const loads = new Map<string, SnapshotLoad>();
         if (paths.length === 0) {
@@ -40,35 +42,56 @@ export class SnapshotBatchLoader {
         }
         const { head: headEntries, index: indexEntries } = known ?? await this.entries(paths, head);
         const requests: ObjectRequest[] = [];
+        const request = (candidate: ObjectRequest): void => {
+            if (!opaquePaths.has(candidate.repoPath) || !this.digests.ofObject(objectKey(candidate))) {
+                requests.push(candidate);
+            }
+        };
         for (const repoPath of paths) {
             const headEntry = headEntries.get(repoPath);
             if (headEntry && headEntry.mode !== GITLINK_MODE) {
-                requests.push({ repoPath, ...headEntry });
+                request({ repoPath, ...headEntry });
             }
             const index = indexEntries.get(repoPath);
             if (index?.objectId && index.mode !== GITLINK_MODE) {
-                requests.push({ repoPath, mode: index.mode, objectId: index.objectId });
+                request({ repoPath, mode: index.mode, objectId: index.objectId });
             }
         }
         const contents = await this.objects.readMany(requests);
-        const contentOf = (repoPath: string, entry: IndexEntry): Buffer | null =>
-            entry.mode === GITLINK_MODE ? null : contents.get(objectKey({ repoPath, ...entry })) ?? null;
+        await this.digestOpaque(requests.filter(candidate => opaquePaths.has(candidate.repoPath)), contents);
+        const sideOf = (repoPath: string, entry: IndexEntry): GitSide => {
+            const key = objectKey({ repoPath, ...entry });
+            const digest = opaquePaths.has(repoPath) ? this.digests.ofObject(key) : null;
+            const content = digest || entry.mode === GITLINK_MODE ? null : contents.get(key) ?? null;
+            return { ...entry, content, ...(digest ?? digestOf(content)) };
+        };
         await mapLimit(paths, WORKTREE_CONCURRENCY, async repoPath => {
             const headEntry = headEntries.get(repoPath);
-            const head: GitSide = headEntry ? { ...headEntry, content: contentOf(repoPath, headEntry) } : { mode: MISSING_MODE, objectId: null, content: null };
+            const head: GitSide = headEntry ? sideOf(repoPath, headEntry) : MISSING_SIDE;
             const parsed = indexEntries.get(repoPath) as ParsedIndexEntry;
             const index: IndexSide = {
+                ...(parsed.objectId === null ? MISSING_SIDE : sideOf(repoPath, { mode: parsed.mode, objectId: parsed.objectId })),
                 ...parsed,
-                content: parsed.objectId === null ? null : contentOf(repoPath, { mode: parsed.mode, objectId: parsed.objectId }),
             };
             try {
-                const worktree = await this.loader.worktree(repoPath, index.state === UNMERGED_STATE ? index.conflictMode : index.mode);
+                const indexMode = index.state === UNMERGED_STATE ? index.conflictMode : index.mode;
+                const worktree = opaquePaths.has(repoPath)
+                    ? await this.loader.digestedWorktree(repoPath, indexMode)
+                    : await this.loader.worktree(repoPath, indexMode);
                 loads.set(repoPath, { snapshot: { head, index, worktree } });
             } catch (error) {
                 loads.set(repoPath, { error });
             }
         });
         return loads;
+    }
+
+    private async digestOpaque(requests: readonly ObjectRequest[], contents: ReadonlyMap<string, Buffer>): Promise<void> {
+        for (const request of requests) {
+            const key = objectKey(request);
+            this.digests.rememberObject(key, digestOf(contents.get(key) ?? null));
+            await new Promise(resolve => setImmediate(resolve));
+        }
     }
 
     private async treeEntries(paths: readonly string[], wanted: ReadonlySet<string>, head: string): Promise<Map<string, IndexEntry>> {

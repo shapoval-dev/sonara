@@ -107,6 +107,9 @@ export class IndexTransaction {
         }
         if (lines.length > 0) {
             await this.git.run(['update-index', '-z', '--index-info'], this.env(), Buffer.from(lines.join(''), 'utf8'));
+            if (writes.some(write => write.objectId !== null)) {
+                await this.git.run(['update-index', '-q', '--refresh'], this.env(), null, [0, 1]);
+            }
             this.finalContent = await fs.readFile(this.working);
         }
         return results;

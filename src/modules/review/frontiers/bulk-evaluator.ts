@@ -4,7 +4,7 @@ import { GitEntries, SnapshotBatchLoader } from '../git/snapshot-batch-loader';
 import { textBlobReferences } from '../store/record-codec';
 import { ReviewBlobStore } from '../store/review-blob-store';
 import { ReviewStorageError } from '../store/review-storage-error';
-import { FrontierRecord, ScannedFile } from '../types';
+import { FrontierRecord, ScannedFile, opaquePathsOf } from '../types';
 import { FileEvaluation } from './level-changes';
 
 const CHUNK = 400;
@@ -33,7 +33,7 @@ export class BulkEvaluator {
     }
 
     private async evaluateChunk(items: readonly EvaluationItem[], head: string, entries: GitEntries, outcomes: Map<string, EvaluationOutcome>): Promise<void> {
-        const loads = await this.snapshots.load(items.map(item => item.file.path), head, entries);
+        const loads = await this.snapshots.load(items.map(item => item.file.path), head, opaquePathsOf(items.map(item => item.file)), entries);
         const referencesOf = (item: EvaluationItem): string[] => item.file.kind === 'text' ? textBlobReferences(item.record) : [];
         const contents = await this.blobs.readMany(items.flatMap(referencesOf));
         const tasks: ComputeTask[] = [];

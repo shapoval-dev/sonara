@@ -1,6 +1,7 @@
 import * as path from 'path';
 import { GITLINK_MODE, MISSING_MODE, SYMLINK_MODE, UNMERGED_STATE, indexStateId } from '../model/file-state';
 import { FileChange } from '../types';
+import { ContentDigest, ContentDigests, digestOf } from './content-digests';
 import { literal } from './diff-options';
 import { GitReader } from './git-reader';
 import { EMPTY_TREE, GitRepositoryState } from './git-repository-state';
@@ -12,7 +13,7 @@ export interface IndexEntry {
     objectId: string;
 }
 
-export interface GitSide {
+export interface GitSide extends ContentDigest {
     mode: string;
     objectId: string | null;
     content: Buffer | null;
@@ -29,7 +30,7 @@ export interface FileSnapshot {
     worktree: WorktreeState;
 }
 
-const MISSING_SIDE: GitSide = { mode: MISSING_MODE, objectId: null, content: null };
+export const MISSING_SIDE: GitSide = { mode: MISSING_MODE, objectId: null, content: null, ...digestOf(null) };
 const SUBPROJECT_COMMIT = /^Subproject commit ([0-9a-f]{40,64})/;
 
 export function gitlinkWorktreeState(change: FileChange | undefined, indexState: string): string {
@@ -48,6 +49,7 @@ export class ContentLoader {
         private readonly reader: GitReader,
         private readonly gitState: GitRepositoryState,
         private readonly repoRoot: string,
+        private readonly digests: ContentDigests,
     ) {}
 
     async snapshot(repoPath: string, head: string): Promise<FileSnapshot> {
@@ -58,7 +60,11 @@ export class ContentLoader {
     }
 
     async worktree(repoPath: string, indexMode: string | null): Promise<WorktreeState> {
-        return readWorktreeState(this.absolutePath(repoPath), indexMode, await this.gitState.trustExecutableBit());
+        return readWorktreeState(this.absolutePath(repoPath), indexMode, await this.gitState.trustExecutableBit(), null);
+    }
+
+    async digestedWorktree(repoPath: string, indexMode: string | null): Promise<WorktreeState> {
+        return readWorktreeState(this.absolutePath(repoPath), indexMode, await this.gitState.trustExecutableBit(), this.digests);
     }
 
     async treeSide(repoPath: string, treeish: string): Promise<GitSide> {
@@ -66,18 +72,20 @@ export class ContentLoader {
         if (!entry) {
             return MISSING_SIDE;
         }
-        return { ...entry, content: await this.objectContent(repoPath, entry) };
+        const content = await this.objectContent(repoPath, entry);
+        return { ...entry, content, ...digestOf(content) };
     }
 
     async indexSide(repoPath: string, head: GitSide | null = null): Promise<IndexSide> {
         const entry = parseIndexEntries(await this.reader.nulRecords(['ls-files', '-s', '-z', '--', literal(repoPath)]), repoPath);
         if (entry.objectId === null) {
-            return { ...entry, content: null };
+            return { ...entry, content: null, ...digestOf(null) };
         }
-        const content = head && head.objectId === entry.objectId
-            ? head.content
-            : await this.objectContent(repoPath, { mode: entry.mode, objectId: entry.objectId });
-        return { ...entry, content };
+        if (head && head.objectId === entry.objectId) {
+            return { ...entry, content: head.content, hash: head.hash, size: head.size };
+        }
+        const content = await this.objectContent(repoPath, { mode: entry.mode, objectId: entry.objectId });
+        return { ...entry, content, ...digestOf(content) };
     }
 
     async headEntry(repoPath: string, head: string): Promise<IndexEntry | null> {

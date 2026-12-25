@@ -1,5 +1,6 @@
 import type { FileSnapshot, GitSide } from '../git/content-loader';
 import type { IndexTarget } from '../git/index-target';
+import type { WorktreeState } from '../git/worktree-file';
 import { recordId, staleReason } from '../model/file-generation';
 import { MISSING_MODE, contentHash, sha256 } from '../model/file-state';
 import { STAGED_RANK } from '../model/level-ladder';
@@ -7,7 +8,7 @@ import { toBuffer } from '../model/segment-codec';
 import { StateLayers, WHOLE_FILE_HUNK, planStateMove } from '../model/state-move-planner';
 import { textBlobReferences } from '../store/record-codec';
 import { FileGeneration, FrontierRecord, RangeHunk, ReviewAtomState, reviewLevelRank } from '../types';
-import { FileStack, buildFileStack, encodeStack, layerHash } from './file-stack';
+import { BinaryCopy, FileStack, buildFileStack, encodeStack, layerHash } from './file-stack';
 import { BlobContents } from './frontier-encoding';
 import { gitAtoms, levelChanges, stackAtoms } from './level-changes';
 import {
@@ -40,6 +41,7 @@ export interface PlannedChange {
     isRecordChanged: boolean;
     record: FrontierRecord | null;
     newBlobs: Buffer[];
+    newCopies: BinaryCopy[];
     generation: FileGeneration;
     atoms: ReviewAtomState[] | null;
     changeCount: number;
@@ -49,44 +51,41 @@ export type MovePlan =
     | { kind: 'outcome'; outcome: MoveOutcome }
     | { kind: 'change'; change: PlannedChange };
 
-interface StagedVersion {
-    target: IndexTarget;
-    content: Buffer | null;
-}
-
 function outcome(result: MoveOutcome): MovePlan {
     return { kind: 'outcome', outcome: result };
 }
 
-function fromSide(side: GitSide, mode: string, hash: string): StagedVersion | null {
-    if (side.mode === MISSING_MODE || contentHash(side.content) !== hash) {
+function fromSide(side: GitSide, mode: string, hash: string): IndexTarget | null {
+    if (side.mode === MISSING_MODE || side.hash !== hash) {
         return null;
     }
-    const content = side.content ?? Buffer.alloc(0);
-    return side.objectId && side.mode === mode
-        ? { target: { kind: 'object', mode, objectId: side.objectId }, content }
-        : { target: { kind: 'blob', mode, content }, content };
+    if (side.objectId && (side.mode === mode || side.content === null)) {
+        return { kind: 'object', mode, objectId: side.objectId };
+    }
+    return { kind: 'blob', mode, content: side.content ?? Buffer.alloc(0) };
 }
 
-function stagedVersion(stack: FileStack, layers: StateLayers): StagedVersion | null {
+function fromWorktree(worktree: WorktreeState, mode: string, hash: string): IndexTarget | null {
+    if (worktree.mode === MISSING_MODE || worktree.hash !== hash) {
+        return null;
+    }
+    return worktree.content === null
+        ? { kind: 'file', mode, stamp: worktree.stamp, hash, size: worktree.size }
+        : { kind: 'blob', mode, content: worktree.content };
+}
+
+function stagedVersion(stack: FileStack, layers: StateLayers): IndexTarget | null {
     const mode = layers.modes[STAGED_RANK];
     if (mode === MISSING_MODE) {
-        return { target: { kind: 'remove' }, content: null };
+        return { kind: 'remove' };
     }
     const { head, index, worktree } = stack.snapshot;
     if (stack.kind === 'text') {
         const content = toBuffer(layers.content[STAGED_RANK]);
-        return fromSide(head, mode, contentHash(content)) ?? { target: { kind: 'blob', mode, content }, content };
+        return fromSide(head, mode, contentHash(content)) ?? { kind: 'blob', mode, content };
     }
     const hash = layerHash(layers.content[STAGED_RANK]);
-    const worktreeSide: GitSide = { mode: worktree.mode, objectId: null, content: worktree.content };
-    for (const side of [head, index, worktreeSide]) {
-        const version = fromSide(side, mode, hash);
-        if (version) {
-            return version;
-        }
-    }
-    return null;
+    return fromSide(head, mode, hash) ?? fromSide(index, mode, hash) ?? fromWorktree(worktree, mode, hash);
 }
 
 function atomsAfterRecordMove(input: MovePlanInput, record: FrontierRecord | null, blobs: Buffer[]): ReviewAtomState[] {
@@ -121,10 +120,11 @@ function finish(input: MovePlanInput, stack: FileStack, record: FrontierRecord |
     return {
         kind: 'change',
         change: {
-            indexTarget: staged?.target ?? null,
+            indexTarget: staged,
             isRecordChanged,
             record: nextRecord,
             newBlobs,
+            newCopies: isRecordChanged ? encoded.copies : [],
             generation: { ...stack.generation, record: nextId },
             atoms: staged ? null : atomsAfterRecordMove(input, nextRecord, encoded.blobs),
             changeCount,

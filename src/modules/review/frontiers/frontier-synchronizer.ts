@@ -1,5 +1,6 @@
-import { ContentLoader } from '../git/content-loader';
+import { ContentLoader, FileSnapshot } from '../git/content-loader';
 import { GitRepositoryState } from '../git/git-repository-state';
+import { SnapshotBatchLoader, SnapshotLoad } from '../git/snapshot-batch-loader';
 import { StashReader } from '../git/stash-reader';
 import { ReviewLogger } from '../logging/review-logger';
 import { LegacyRecordMigrator } from '../migration/legacy-record-migrator';
@@ -10,7 +11,7 @@ import { mapLimit } from '../model/map-limit';
 import { recordId } from '../model/file-generation';
 import { RECORD_VERSION } from '../store/record-codec';
 import { RecordChange, RecordPair } from '../store/review-state-store';
-import { DormantRecord, FrontierRecord, ReviewFileState, ScannedFile } from '../types';
+import { DormantRecord, FrontierRecord, ReviewFileState, ScannedFile, opaquePathsOf } from '../types';
 import { toSegments } from '../model/segment-codec';
 import { encodeStack } from './file-stack';
 import { FileStackBuilder } from './file-stack-builder';
@@ -42,6 +43,7 @@ export class FrontierSynchronizer {
         private readonly migrator: LegacyRecordMigrator,
         private readonly stashReader: StashReader,
         private readonly stacks: FileStackBuilder,
+        private readonly snapshots: SnapshotBatchLoader,
         private readonly logger: ReviewLogger,
     ) {}
 
@@ -51,6 +53,7 @@ export class FrontierSynchronizer {
             this.logger.info('Sync: a rebase, merge or cherry-pick is in progress, HEAD migration and legacy migration are deferred');
         }
         const records = new Map<string, FrontierRecord | null>();
+        const snapshotOf = this.indexSnapshots(input);
         await mapLimit(Array.from(new Set(input.candidatePaths)), SYNC_CONCURRENCY, async repoPath => {
             const file = input.files.get(repoPath);
             if (file?.isUnreadable) {
@@ -68,7 +71,7 @@ export class FrontierSynchronizer {
                 const reconciled = await this.needsChange(unlocked, file, input, isOperationInProgress)
                     ? await this.repository.transact(repoPath, current => this.reconcile(repoPath, current, file, input, isOperationInProgress))
                     : unlocked;
-                const pair = file && !isOperationInProgress ? await this.followIndex(repoPath, reconciled, file, input.head) : reconciled;
+                const pair = file && !isOperationInProgress ? await this.followIndex(repoPath, reconciled, file, input.head, snapshotOf) : reconciled;
                 if (file) {
                     const isUsable = pair.active !== null && pair.active.baseHead === input.head && pair.active.kind === file.kind;
                     records.set(repoPath, isUsable ? pair.active : null);
@@ -228,12 +231,51 @@ export class FrontierSynchronizer {
         return { ...active, worktreeState, indexState, stashOid: stash.oid };
     }
 
-    private async followIndex(repoPath: string, pair: RecordPair, file: ScannedFile, head: string): Promise<RecordPair> {
+    /**
+     * Loads, on first use and in one batch, the snapshots of every file whose staged version is not yet checked
+     * against its record, so a cold start does not spend several git processes on each staged file.
+     * A file missing from the batch is read on its own, as before.
+     */
+    private indexSnapshots(input: SynchronizeInput): (repoPath: string) => Promise<FileSnapshot | null> {
+        const paths = Array.from(input.files.values())
+            .filter(file => file.hasStagedChange && !file.isUnreadable && file.indexState !== UNMERGED_STATE && !this.isIndexChecked(file.path, input.head, file.indexState))
+            .map(file => file.path);
+        const wanted = new Set(paths);
+        let batch: Promise<Map<string, SnapshotLoad>> | null = null;
+        const loadBatch = async (): Promise<Map<string, SnapshotLoad>> => {
+            try {
+                return await this.snapshots.load(paths, input.head, opaquePathsOf(Array.from(input.files.values())));
+            } catch (error) {
+                this.logger.error(`Sync: batch read of ${paths.length} staged files failed, they are read one by one`, error);
+                return new Map();
+            }
+        };
+        return async repoPath => {
+            if (!wanted.has(repoPath)) {
+                return null;
+            }
+            batch ??= loadBatch();
+            const load = (await batch).get(repoPath);
+            return load && 'snapshot' in load ? load.snapshot : null;
+        };
+    }
+
+    private isIndexChecked(repoPath: string, head: string, indexState: string): boolean {
+        return this.checkedIndexes.get(repoPath)?.startsWith(`${head}|${indexState}|`) ?? false;
+    }
+
+    private async followIndex(
+        repoPath: string,
+        pair: RecordPair,
+        file: ScannedFile,
+        head: string,
+        snapshotOf: (repoPath: string) => Promise<FileSnapshot | null>,
+    ): Promise<RecordPair> {
         const checkedKey = (record: FrontierRecord | null): string => `${head}|${file.indexState}|${recordId(record)}`;
         if (this.checkedIndexes.get(repoPath) === checkedKey(pair.active)) {
             return pair;
         }
-        if (!(await this.indexFollowing(pair.active, file, head))) {
+        if (!(await this.indexFollowing(pair.active, file, head, snapshotOf))) {
             this.checkedIndexes.set(repoPath, checkedKey(pair.active));
             return pair;
         }
@@ -250,7 +292,12 @@ export class FrontierSynchronizer {
         return updated;
     }
 
-    private async indexFollowing(record: FrontierRecord | null, file: ScannedFile, head: string): Promise<EncodedRecord | null> {
+    private async indexFollowing(
+        record: FrontierRecord | null,
+        file: ScannedFile,
+        head: string,
+        snapshotOf: ((repoPath: string) => Promise<FileSnapshot | null>) | null = null,
+    ): Promise<EncodedRecord | null> {
         if (file.isUnreadable || file.indexState === UNMERGED_STATE) {
             return null;
         }
@@ -260,11 +307,11 @@ export class FrontierSynchronizer {
         if (record && !record.indexBase && !file.hasStagedChange) {
             return null;
         }
-        const stack = await this.stacks.build(file, head, record);
+        const stack = await this.stacks.build(file, head, record, snapshotOf ? await snapshotOf(file.path) : null);
         const { head: headSide, index } = stack.snapshot;
-        const baseContent = record?.indexBase?.content ?? contentHash(headSide.content);
+        const baseContent = record?.indexBase?.content ?? headSide.hash;
         const baseMode = record?.indexBase?.mode ?? headSide.mode;
-        if (contentHash(index.content) === baseContent && index.mode === baseMode) {
+        if (index.hash === baseContent && index.mode === baseMode) {
             return null;
         }
         return encodeStack(file.path, head, stack, { content: stack.content.map(layer => [...layer]), modes: stack.modes });
@@ -280,7 +327,7 @@ export class FrontierSynchronizer {
         if (record.kind === 'opaque') {
             const frontiers = this.repository.opaqueFrontiers(record);
             return this.repository.encodeOpaque(file.path, head, {
-                content: rebaseFrontiers(contentHash(oldHead.content), contentHash(newHead.content), frontiers.content, HASH_VALUES),
+                content: rebaseFrontiers(oldHead.hash, newHead.hash, frontiers.content, HASH_VALUES),
                 modes: rebaseFrontiers(oldHead.mode, newHead.mode, frontiers.modes, HASH_VALUES),
             });
         }

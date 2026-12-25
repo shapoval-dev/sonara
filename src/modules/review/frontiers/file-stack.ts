@@ -1,6 +1,8 @@
+import type { ContentDigest } from '../git/content-digests';
 import type { FileSnapshot } from '../git/content-loader';
+import type { ObjectRequest } from '../git/object-batch-reader';
 import { recordId } from '../model/file-generation';
-import { EMPTY_CONTENT_HASH, contentHash } from '../model/file-state';
+import { EMPTY_CONTENT_HASH } from '../model/file-state';
 import { HASH_VALUES, SEGMENT_VALUES, Segments } from '../model/ladder-values';
 import { buildStack, frontiersFromLayers } from '../model/level-ladder';
 import { toSegments } from '../model/segment-codec';
@@ -40,13 +42,13 @@ export function buildFileStack(fileKind: ScannedFileKind, head: string, record: 
         record: recordId(record),
     };
     const isFullyStaged = snapshot.index.mode === snapshot.worktree.mode
-        && contentHash(snapshot.index.content) === contentHash(snapshot.worktree.content);
+        && snapshot.index.hash === snapshot.worktree.hash;
     if (kind === 'opaque') {
         const frontiers = opaqueFrontiers(record);
         const hashes = buildStack(
-            contentHash(snapshot.head.content),
-            contentHash(snapshot.index.content),
-            contentHash(snapshot.worktree.content),
+            snapshot.head.hash,
+            snapshot.index.hash,
+            snapshot.worktree.hash,
             frontiers.content,
             isFullyStaged,
             HASH_VALUES,
@@ -70,26 +72,60 @@ export function buildFileStack(fileKind: ScannedFileKind, head: string, record: 
 
 export function sideBytes(snapshot: FileSnapshot, hash: string): Buffer | undefined {
     for (const side of [snapshot.worktree, snapshot.index, snapshot.head]) {
-        if (side.content && contentHash(side.content) === hash) {
+        if (side.content && side.hash === hash) {
             return side.content;
         }
     }
     return undefined;
 }
 
-function binaryCopies(snapshot: FileSnapshot, hashes: readonly string[]): Buffer[] {
-    return Array.from(new Set(hashes))
-        .map(hash => sideBytes(snapshot, hash))
-        .filter((content): content is Buffer => content !== undefined && content.length > 0 && content.length <= MAX_BINARY_COPY_BYTES);
+export interface BinaryCopy extends ContentDigest {
+    origin: { kind: 'file'; repoPath: string; stamp: string } | { kind: 'object'; request: ObjectRequest };
 }
 
-export function encodeStack(repoPath: string, head: string, stack: FileStack, layers: StateLayers): EncodedRecord {
+export interface EncodedStack extends EncodedRecord {
+    copies: BinaryCopy[];
+}
+
+function isKept(size: number): boolean {
+    return size > 0 && size <= MAX_BINARY_COPY_BYTES;
+}
+
+function binaryCopy(repoPath: string, snapshot: FileSnapshot, hash: string): BinaryCopy | null {
+    const { worktree, index, head } = snapshot;
+    if (worktree.hash === hash && isKept(worktree.size)) {
+        return { hash, size: worktree.size, origin: { kind: 'file', repoPath, stamp: worktree.stamp } };
+    }
+    for (const { hash: sideHash, size, mode, objectId } of [index, head]) {
+        if (sideHash === hash && objectId && isKept(size)) {
+            return { hash, size, origin: { kind: 'object', request: { repoPath, mode, objectId } } };
+        }
+    }
+    return null;
+}
+
+function binaryVersions(repoPath: string, snapshot: FileSnapshot, record: FrontierRecord): Pick<EncodedStack, 'blobs' | 'copies'> {
+    const blobs: Buffer[] = [];
+    const copies: BinaryCopy[] = [];
+    for (const hash of new Set(binaryCopyReferences(record))) {
+        const content = sideBytes(snapshot, hash);
+        const copy = content ? null : binaryCopy(repoPath, snapshot, hash);
+        if (content && isKept(content.length)) {
+            blobs.push(content);
+        } else if (copy) {
+            copies.push(copy);
+        }
+    }
+    return { blobs, copies };
+}
+
+export function encodeStack(repoPath: string, head: string, stack: FileStack, layers: StateLayers): EncodedStack {
     const modes = frontiersFromLayers(stack.snapshot.head.mode, layers.modes, HASH_VALUES);
     if (stack.kind === 'opaque') {
-        const content = frontiersFromLayers(contentHash(stack.snapshot.head.content), layers.content.map(layerHash), HASH_VALUES);
-        const encoded = encodeOpaque(repoPath, head, { content, modes });
-        return { record: encoded.record, blobs: encoded.record ? binaryCopies(stack.snapshot, binaryCopyReferences(encoded.record)) : [] };
+        const content = frontiersFromLayers(stack.snapshot.head.hash, layers.content.map(layerHash), HASH_VALUES);
+        const { record } = encodeOpaque(repoPath, head, { content, modes });
+        return { record, ...(record ? binaryVersions(repoPath, stack.snapshot, record) : { blobs: [], copies: [] }) };
     }
     const content = frontiersFromLayers<Segments>(toSegments(stack.snapshot.head.content), layers.content, SEGMENT_VALUES);
-    return encodeText(repoPath, head, { content, modes });
+    return { ...encodeText(repoPath, head, { content, modes }), copies: [] };
 }
