@@ -30,3 +30,4 @@ package-lock.json
 **/*.ts
 !out/**/*.js
 *.vsix
+var/**
