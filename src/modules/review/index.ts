@@ -22,6 +22,7 @@ import { ChangeMoveDirection, LevelChangeLensProvider, MOVE_CHANGE_COMMAND, Proj
 import { DiffCodeLensPrompt } from './view/diff-code-lens-prompt';
 import { BinaryLevelPreview } from './view/binary-level-preview';
 import { PreviewAudioTranscoder } from '../../shared/media/preview-audio-transcoder';
+import { ExplorerFileReveal } from './view/explorer-file-reveal';
 import { LevelDocumentProvider } from './view/level-document-provider';
 import { ReviewDiffOpener } from './view/review-diff-opener';
 import { ReviewNode } from './view/review-node';
@@ -157,6 +158,7 @@ export function registerReviewModule(context: vscode.ExtensionContext, catalog: 
         lenses,
         vscode.languages.registerCodeLensProvider([{ scheme: LevelDocumentProvider.SCHEME }, { scheme: 'file' }], lenses),
         new ReviewStatusBar(services, FOCUS_COMMAND),
+        new ExplorerFileReveal(treeView, services, binaryPreview),
     );
 
     const activeServices = async (): Promise<ReviewService[]> => {

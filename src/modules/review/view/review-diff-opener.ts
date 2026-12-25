@@ -26,11 +26,12 @@ export class ReviewDiffOpener {
     ) {}
 
     async openLevelDiff(project: string, repoPath: string, level: ReviewLevel, revealLine?: number): Promise<void> {
-        const isOpaque = this.services.get(project)?.getFile(repoPath)?.scanned.kind === 'opaque';
-        if (isOpaque || mediaKind(repoPath) === 'image') {
+        const service = this.services.get(project);
+        const isOpaque = service?.getFile(repoPath)?.scanned.kind === 'opaque';
+        if (service && (isOpaque || mediaKind(repoPath) === 'image')) {
             const document = await this.documents.document(project, repoPath, level);
             if (document) {
-                await this.binaryPreview.open(`${path.basename(project)}/${repoPath}`, level, isOpaque ? document : withTextBytes(document));
+                await this.binaryPreview.open(vscode.Uri.file(service.absolutePath(repoPath)), `${path.basename(project)}/${repoPath}`, level, isOpaque ? document : withTextBytes(document));
                 return;
             }
         }

@@ -995,6 +995,14 @@
       ]
     },
     "views": {
+      "explorer": [
+        {
+          "type": "tree",
+          "id": "sonara.review.explorerFile",
+          "name": "Sonara: Opened File",
+          "when": "sonara.review.isExplorerFileWaiting"
+        }
+      ],
       "sonara": [
         {
           "type": "webview",

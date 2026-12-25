@@ -16,6 +16,7 @@ function folderName(repoPath: string): string {
 
 export class BinaryLevelPreview implements vscode.Disposable {
     private panel: vscode.WebviewPanel | undefined;
+    private shownFile: vscode.Uri | null = null;
     private revision = 0;
 
     constructor(
@@ -27,9 +28,10 @@ export class BinaryLevelPreview implements vscode.Disposable {
         await vscode.workspace.fs.delete(this.root, { recursive: true, useTrash: false }).then(undefined, () => undefined);
     }
 
-    async open(repoPath: string, level: ReviewLevel, document: LevelDocument): Promise<void> {
+    async open(file: vscode.Uri, repoPath: string, level: ReviewLevel, document: LevelDocument): Promise<void> {
         const name = path.posix.basename(repoPath);
         const panel = this.revealPanel(`${name} (${LEVEL_LABELS[level]})`);
+        this.shownFile = file;
         this.revision++;
         const isAdded = document.isBeforeMissing && !document.isAfterMissing;
         const after: BinarySide = {
@@ -40,6 +42,10 @@ export class BinaryLevelPreview implements vscode.Disposable {
             ? [after]
             : [{ label: 'Before', content: await this.sideContent(panel.webview, repoPath, level, 'before', name, document) }, after];
         panel.webview.html = buildBinaryDiffHtml(panel.title, name, sides, panel.webview.cspSource);
+    }
+
+    fileIn(tab: vscode.TabInputWebview): vscode.Uri | null {
+        return tab.viewType.endsWith(VIEW_TYPE) ? this.shownFile : null;
     }
 
     dispose(): void {
