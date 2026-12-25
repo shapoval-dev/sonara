@@ -31,10 +31,14 @@ export class BinaryLevelPreview implements vscode.Disposable {
         const name = path.posix.basename(repoPath);
         const panel = this.revealPanel(`${name} (${LEVEL_LABELS[level]})`);
         this.revision++;
-        const sides: [BinarySide, BinarySide] = [
-            { label: 'Before', content: await this.sideContent(panel.webview, repoPath, level, 'before', name, document) },
-            { label: `After, with ${LEVEL_LABELS[level]}`, content: await this.sideContent(panel.webview, repoPath, level, 'after', name, document) },
-        ];
+        const isAdded = document.isBeforeMissing && !document.isAfterMissing;
+        const after: BinarySide = {
+            label: isAdded ? `Added on ${LEVEL_LABELS[level]}` : `After, with ${LEVEL_LABELS[level]}`,
+            content: await this.sideContent(panel.webview, repoPath, level, 'after', name, document),
+        };
+        const sides: BinarySide[] = isAdded
+            ? [after]
+            : [{ label: 'Before', content: await this.sideContent(panel.webview, repoPath, level, 'before', name, document) }, after];
         panel.webview.html = buildBinaryDiffHtml(panel.title, name, sides, panel.webview.cspSource);
     }
 

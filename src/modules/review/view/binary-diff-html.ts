@@ -1,7 +1,7 @@
 import { mediaKind, isPlayer, MediaKind } from '../../../shared/media/media-kind';
 import { escapeHtml, renderMedia, renderNote } from '../../../shared/media/media-player-html';
 import { buildWebviewHtml } from '../../../shared/webview/html-template';
-import { IMAGE_ZOOM_BAR, IMAGE_ZOOM_SCRIPT, IMAGE_ZOOM_STYLES } from './binary-image-zoom-script';
+import { MEDIA_ZOOM_BAR, MEDIA_ZOOM_SCRIPT, MEDIA_ZOOM_STYLES } from './binary-media-zoom-script';
 import { PLAYER_SYNC_SCRIPT } from './binary-player-sync-script';
 
 export type BinarySideContent =
@@ -16,6 +16,7 @@ export interface BinarySide {
 const STYLES = `
 body { padding: 0; margin: 0; }
 .sides { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; min-height: 100vh; background: var(--vscode-editorGroup-border); }
+.sides.single { grid-template-columns: 1fr; }
 .side { display: flex; flex-direction: column; background: var(--vscode-editor-background); min-width: 0; }
 .side-header { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px; color: var(--vscode-descriptionForeground); border-bottom: 1px solid var(--vscode-editorGroup-border); }
 .side-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; }
@@ -36,15 +37,16 @@ function renderSide(side: BinarySide, kind: MediaKind): string {
 </section>`;
 }
 
-export function buildBinaryDiffHtml(title: string, fileName: string, sides: readonly [BinarySide, BinarySide], mediaSource: string): string {
+export function buildBinaryDiffHtml(title: string, fileName: string, sides: readonly BinarySide[], mediaSource: string): string {
     const kind = mediaKind(fileName);
-    const isImage = kind === 'image';
-    const main = `<main class="sides${isImage ? ' zoomable' : ''}">${sides.map(side => renderSide(side, kind)).join('')}</main>`;
+    const isZoomable = kind === 'image' || kind === 'video';
+    const classes = ['sides', ...(sides.length === 1 ? ['single'] : []), ...(isZoomable ? ['zoomable'] : [])].join(' ');
+    const main = `<main class="${classes}">${sides.map(side => renderSide(side, kind)).join('')}</main>`;
     return buildWebviewHtml({
         title: escapeHtml(title),
-        body: isImage ? `${IMAGE_ZOOM_BAR}${main}` : main,
-        extraStyles: isImage ? `${STYLES}${IMAGE_ZOOM_STYLES}` : STYLES,
-        script: isImage ? IMAGE_ZOOM_SCRIPT : isPlayer(kind) ? PLAYER_SYNC_SCRIPT : '',
+        body: isZoomable ? `${MEDIA_ZOOM_BAR}${main}` : main,
+        extraStyles: isZoomable ? `${STYLES}${MEDIA_ZOOM_STYLES}` : STYLES,
+        script: `${isZoomable ? MEDIA_ZOOM_SCRIPT : ''}${isPlayer(kind) ? PLAYER_SYNC_SCRIPT : ''}`,
         mediaSource,
     });
 }
