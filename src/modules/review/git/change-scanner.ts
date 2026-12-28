@@ -8,6 +8,7 @@ import { digestOf } from './content-digests';
 import { DIFF_FLAGS } from './diff-options';
 import { GitRepositoryState } from './git-repository-state';
 import { GitReader } from './git-reader';
+import { LfsChangeReader, isLfsPointerChange } from './lfs-change-reader';
 import { WorktreeState } from './worktree-file';
 
 const FILE_READ_CONCURRENCY = 16;
@@ -82,6 +83,7 @@ export class ChangeScanner {
         private readonly loader: ContentLoader,
         private readonly gitState: GitRepositoryState,
         private readonly reviewRepoPath: string,
+        private readonly lfsChanges: LfsChangeReader,
     ) {}
 
     async scan(pathspecs: readonly string[], includes: (repoPath: string) => boolean = (): boolean => true): Promise<ScanResult> {
@@ -101,6 +103,7 @@ export class ChangeScanner {
         const untrackedPaths = new Set(untracked.filter(entry => !entry.endsWith('/')));
         const trackedFiles = await mapLimit(Array.from(trackedPaths), FILE_READ_CONCURRENCY, repoPath => this.trackedFile(
             repoPath,
+            head,
             stagedChange.get(repoPath),
             unstagedChange.get(repoPath),
             [stagedRaw.get(repoPath), pendingRaw.get(repoPath)],
@@ -116,6 +119,7 @@ export class ChangeScanner {
 
     private async trackedFile(
         repoPath: string,
+        head: string,
         stagedChange: FileChange | undefined,
         unstagedChange: FileChange | undefined,
         raw: readonly (RawEntry | undefined)[],
@@ -143,12 +147,16 @@ export class ChangeScanner {
             const isOpaque = isOpaqueContent(worktree) || kindOf([stagedChange], modes) === 'opaque';
             return { ...base, kind: isOpaque ? 'opaque' : 'text', newHunks: isOpaque ? [] : wholeFileHunk(worktree.content), hasNewChange: true };
         }
-        return {
+        const tracked = {
             ...base,
             kind: kindOf([stagedChange, unstagedChange], [...modes, worktree?.mode]),
             newHunks: unstagedChange?.hunks ?? [],
             hasNewChange: unstagedChange !== undefined,
         };
+        if (worktree && tracked.kind === 'text' && [stagedChange, unstagedChange].some(isLfsPointerChange)) {
+            return { ...tracked, ...await this.lfsChanges.read(repoPath, head, worktree) };
+        }
+        return tracked;
     }
 
     private async untrackedFile(entry: string): Promise<ScannedFile | null> {

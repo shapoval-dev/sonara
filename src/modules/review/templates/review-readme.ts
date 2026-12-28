@@ -38,7 +38,7 @@ How to use it:
 - \`show <file> --level verified\` is the exact text the owner accepted. Compare it with the file on disk to see what you changed after the review.
 - \`diff <file> --level new\` is everything nobody has looked at yet.
 - Line numbers from \`changes\` count the lines of the file as \`show --level <the same level>\` prints it, not the lines of the file on disk. A created or deleted file also carries one whole-file change (\`isWholeFile\`) next to its line changes.
-- \`kind\` is \`text\`, \`opaque\` (binary files and symbolic links) or \`special\` (submodules and unmerged files). For \`opaque\` and \`special\`, \`show\` prints a description instead of the bytes and \`diff\` prints one line per change.
+- \`kind\` is \`text\`, \`opaque\` (binary files, including those in Git LFS, and symbolic links) or \`special\` (submodules and unmerged files). For \`opaque\` and \`special\`, \`show\` prints a description instead of the bytes and \`diff\` prints one line per change.
 - In JSON, \`show\` gives \`content\` with \`encoding\` - \`utf-8\`, or \`base64\` when the file is not valid UTF-8. With \`--format text\` it writes the bytes as they are.
 - When a stored level of some other file cannot be read, the answer still comes with exit code 0 and carries \`unreadable\`: those files are shown from git only, exactly as the panel shows them. Asking about such a file itself fails with exit code 4.
 - The command line only reads. It never writes in this folder, never runs a git command that changes anything, and cannot move a change to another level - only the owner does that, from the Sonara Review panel.

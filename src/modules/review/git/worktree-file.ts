@@ -22,6 +22,10 @@ interface WorktreeContent extends ContentDigest {
     isBinary: boolean;
 }
 
+export function isBinaryContent(content: Buffer): boolean {
+    return content.subarray(0, BINARY_PROBE_BYTES).includes(0);
+}
+
 export function statStamp(stat: Stats | null): string {
     return stat ? `${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}` : 'missing';
 }
@@ -49,7 +53,7 @@ async function binaryDigest(absolutePath: string): Promise<ContentDigest | null>
     try {
         const probe = Buffer.alloc(BINARY_PROBE_BYTES);
         const { bytesRead } = await handle.read(probe, 0, BINARY_PROBE_BYTES, 0);
-        if (!probe.subarray(0, bytesRead).includes(0)) {
+        if (!isBinaryContent(probe.subarray(0, bytesRead))) {
             return null;
         }
         const hash = createHash('sha256');
@@ -80,7 +84,7 @@ async function readContent(absolutePath: string, stat: Stats | null, digests: Co
             }
         }
         const content = await fs.readFile(absolutePath);
-        return { content, isBinary: content.subarray(0, BINARY_PROBE_BYTES).includes(0), ...digestOf(content) };
+        return { content, isBinary: isBinaryContent(content), ...digestOf(content) };
     } catch (error) {
         if (isErrorCode(error, 'ENOENT') || isErrorCode(error, 'EINVAL')) {
             return null;

@@ -17,6 +17,7 @@ import { ConversionProbe } from './git/conversion-probe';
 import { GitReader } from './git/git-reader';
 import { GitRepositoryState } from './git/git-repository-state';
 import { IndexGit } from './git/index-git';
+import { LfsChangeReader } from './git/lfs-change-reader';
 import { ObjectBatchReader } from './git/object-batch-reader';
 import { SnapshotBatchLoader } from './git/snapshot-batch-loader';
 import { StashReader } from './git/stash-reader';
@@ -92,7 +93,7 @@ export function createReviewEngine(options: ReviewEngineOptions): ReviewEngine {
         scope,
         gitState,
         loader,
-        scanner: new ChangeScanner(reader, loader, gitState, scope.reviewRepoPath),
+        scanner: new ChangeScanner(reader, loader, gitState, scope.reviewRepoPath, new LfsChangeReader(loader)),
         evaluator: new FrontierEvaluator(stacks),
         bulkEvaluator: new BulkEvaluator(snapshots, blobs, pool),
         synchronizer: new FrontierSynchronizer(loader, gitState, repository, new LegacyRecordMigrator(reader, loader, repository, blobs), stashReader, stacks, snapshots, logger),

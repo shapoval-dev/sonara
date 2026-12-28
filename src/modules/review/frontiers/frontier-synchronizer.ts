@@ -18,6 +18,7 @@ import { FileStackBuilder } from './file-stack-builder';
 import { EncodedRecord } from './frontier-encoding';
 import { FrontierRepository } from './frontier-repository';
 import { PassStashes } from './pass-stashes';
+import { asOpaqueRecord, encodeWholeFileLevels, isKindCompatible, needsWholeFileLevels } from './whole-file-levels';
 
 const SYNC_CONCURRENCY = 32;
 
@@ -152,7 +153,7 @@ export class FrontierSynchronizer {
             change.dormant = null;
             this.logger.info(`Sync: ${repoPath} dormant record from an older format deleted, it is not tied to a stash`);
         }
-        if (active && file && active.kind !== file.kind) {
+        if (active && file && !isKindCompatible(active.kind, file.kind)) {
             this.logger.info(`Sync: ${repoPath} record dropped, kind changed from ${active.kind} to ${file.kind}`);
             active = null;
             change.active = null;
@@ -170,6 +171,13 @@ export class FrontierSynchronizer {
             }
         }
         await this.reconcileDormant(repoPath, pair.dormant, active, file, input, isOperationInProgress, change);
+        const current = change.active === undefined ? active : change.active;
+        if (current && file && current.baseHead === input.head && needsWholeFileLevels(current.kind, file.kind)) {
+            const converted = encodeWholeFileLevels(repoPath, input.head, await this.stacks.build(file, input.head, asOpaqueRecord(current)));
+            change.active = converted.record;
+            change.blobs = converted.blobs;
+            this.logger.info(`Sync: ${repoPath} is a binary file, frontiers ${describeFrontiers(current)} now hold whole versions: ${describeFrontiers(converted.record)}`);
+        }
         if (!file && active) {
             change.dormant = await this.park(repoPath, active, input);
             change.active = null;
@@ -208,7 +216,7 @@ export class FrontierSynchronizer {
             this.logger.info(`Sync: ${repoPath} dormant record discarded, stash ${dormant.stashOid} was already gone before this refresh`);
             return;
         }
-        if (!active && dormant.worktreeState === file.worktreeState && dormant.baseHead === input.head && dormant.kind === file.kind) {
+        if (!active && dormant.worktreeState === file.worktreeState && dormant.baseHead === input.head && isKindCompatible(dormant.kind, file.kind)) {
             change.active = this.activeFromDormant(dormant);
             this.logger.info(`Sync: ${repoPath} dormant frontiers restored from stash ${dormant.stashOid} (${stashAlive ? 'still in the stash list' : 'removed in this refresh'}): ${Object.keys(dormant.frontiers).join(',')}`);
         } else {
