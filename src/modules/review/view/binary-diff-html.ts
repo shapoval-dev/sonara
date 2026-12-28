@@ -1,6 +1,8 @@
+import { formatSize } from '../../../shared/format-size';
 import { mediaKind, isPlayer, MediaKind } from '../../../shared/media/media-kind';
 import { escapeHtml, renderMedia, renderNote } from '../../../shared/media/media-player-html';
 import { buildWebviewHtml } from '../../../shared/webview/html-template';
+import { MEDIA_DIMENSIONS_SCRIPT } from './binary-media-dimensions-script';
 import { MEDIA_ZOOM_BAR, MEDIA_ZOOM_SCRIPT, MEDIA_ZOOM_STYLES } from './binary-media-zoom-script';
 import { PLAYER_SYNC_SCRIPT } from './binary-player-sync-script';
 
@@ -19,6 +21,7 @@ body { padding: 0; margin: 0; }
 .sides.single { grid-template-columns: 1fr; }
 .side { display: flex; flex-direction: column; background: var(--vscode-editor-background); min-width: 0; }
 .side-header { display: flex; justify-content: space-between; gap: 8px; padding: 6px 12px; color: var(--vscode-descriptionForeground); border-bottom: 1px solid var(--vscode-editorGroup-border); }
+.side-facts { flex: none; white-space: nowrap; }
 .side-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 12px; }
 .side-body img, .side-body video { max-width: 100%; max-height: calc(100vh - 64px); object-fit: contain; }
 .side-body audio { width: 100%; }
@@ -29,10 +32,14 @@ function renderContent(content: BinarySideContent, kind: MediaKind): string {
     return content.kind === 'note' ? renderNote(content.text) : renderMedia(content.source, kind, content.notice);
 }
 
+function renderFacts(bytes: number): string {
+    return `<span class="side-facts" title="${bytes.toLocaleString('en-US')} bytes">${formatSize(bytes)}</span>`;
+}
+
 function renderSide(side: BinarySide, kind: MediaKind): string {
-    const size = side.content.kind === 'file' ? `${side.content.bytes.toLocaleString('en-US')} bytes` : '';
+    const facts = side.content.kind === 'file' ? renderFacts(side.content.bytes) : '';
     return `<section class="side">
-<div class="side-header"><span>${escapeHtml(side.label)}</span><span>${size}</span></div>
+<div class="side-header"><span>${escapeHtml(side.label)}</span>${facts}</div>
 <div class="side-body">${renderContent(side.content, kind)}</div>
 </section>`;
 }
@@ -46,7 +53,7 @@ export function buildBinaryDiffHtml(title: string, fileName: string, sides: read
         title: escapeHtml(title),
         body: isZoomable ? `${MEDIA_ZOOM_BAR}${main}` : main,
         extraStyles: isZoomable ? `${STYLES}${MEDIA_ZOOM_STYLES}` : STYLES,
-        script: `${isZoomable ? MEDIA_ZOOM_SCRIPT : ''}${isPlayer(kind) ? PLAYER_SYNC_SCRIPT : ''}`,
+        script: `${isZoomable ? `${MEDIA_DIMENSIONS_SCRIPT}${MEDIA_ZOOM_SCRIPT}` : ''}${isPlayer(kind) ? PLAYER_SYNC_SCRIPT : ''}`,
         mediaSource,
     });
 }

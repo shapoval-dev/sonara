@@ -1,7 +1,9 @@
 import * as vscode from 'vscode';
+import { countLines } from '../../../shared/file-measure';
+import { CONTENT_ENCODING } from '../model/segment-codec';
 import { LevelChangeReference } from '../review-service';
-import { LevelChange, ReviewLevel, SHOWN_LEVELS } from '../types';
-import { LevelDocumentProvider } from './level-document-provider';
+import { LevelChange, LevelDocument, ReviewLevel, SHOWN_LEVELS } from '../types';
+import { LevelDocumentProvider, LevelDocumentSide } from './level-document-provider';
 
 export const MOVE_CHANGE_COMMAND = 'sonara.review.moveChange';
 
@@ -9,6 +11,24 @@ export type ChangeMoveDirection = 'up' | 'down' | 'pick';
 
 export interface ProjectChangeReference extends LevelChangeReference {
     project: string;
+}
+
+function describeLines(shown: LevelDocument): string | null {
+    const before = countLines(Buffer.from(shown.before, CONTENT_ENCODING));
+    const after = countLines(Buffer.from(shown.after, CONTENT_ENCODING));
+    if (before === null || after === null) {
+        return null;
+    }
+    if (shown.isBeforeMissing) {
+        return `Lines: ${after}, new file`;
+    }
+    return shown.isAfterMissing ? `Lines: ${before}, deleted file` : `Lines: ${before} before, ${after} after`;
+}
+
+function lineCountLenses(shown: LevelDocument, side: LevelDocumentSide): vscode.CodeLens[] {
+    const sideWithCount: LevelDocumentSide = shown.isAfterMissing ? 'before' : 'after';
+    const title = side === sideWithCount ? describeLines(shown) : null;
+    return title === null ? [] : [new vscode.CodeLens(new vscode.Range(0, 0, 0, 0), { title, command: '' })];
 }
 
 export class LevelChangeLensProvider implements vscode.CodeLensProvider, vscode.Disposable {
@@ -26,10 +46,13 @@ export class LevelChangeLensProvider implements vscode.CodeLensProvider, vscode.
     provideCodeLenses(document: vscode.TextDocument): vscode.CodeLens[] {
         const address = this.documents.addressOf(document.uri);
         const shown = this.documents.shownDocument(document.uri);
-        if (!address || address.side !== 'after' || !shown) {
+        if (!shown) {
             return [];
         }
-        const lenses: vscode.CodeLens[] = [];
+        const lenses = lineCountLenses(shown, address?.side ?? 'after');
+        if (!address || address.side !== 'after') {
+            return lenses;
+        }
         const hasContentChange = shown.changes.some(change => !change.isExistence && change.label === null);
         for (const change of shown.changes) {
             const reference: ProjectChangeReference = {

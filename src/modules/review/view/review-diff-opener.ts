@@ -3,13 +3,14 @@ import * as vscode from 'vscode';
 import { inactiveMessage } from '../review-service';
 import { ReviewServices } from '../review-services';
 import { mediaKind } from '../../../shared/media/media-kind';
+import { CONTENT_ENCODING } from '../model/segment-codec';
 import { LEVEL_LABELS, LevelDocument, ReviewLevel } from '../types';
 import { BinaryLevelPreview } from './binary-level-preview';
 import { DiffCodeLensPrompt } from './diff-code-lens-prompt';
 import { LevelDocumentProvider } from './level-document-provider';
 
 function withTextBytes(document: LevelDocument): LevelDocument {
-    return { ...document, binaryBefore: Buffer.from(document.before, 'utf8'), binaryAfter: Buffer.from(document.after, 'utf8') };
+    return { ...document, binaryBefore: Buffer.from(document.before, CONTENT_ENCODING), binaryAfter: Buffer.from(document.after, CONTENT_ENCODING) };
 }
 
 function selectionAt(line: number): vscode.Range {

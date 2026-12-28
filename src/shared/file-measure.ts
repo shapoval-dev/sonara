@@ -10,7 +10,7 @@ export interface FileMeasure {
     lines: number | null;
 }
 
-function countLines(content: Buffer): number | null {
+export function countLines(content: Buffer): number | null {
     if (content.subarray(0, BINARY_PROBE_BYTES).includes(0)) {
         return null;
     }

@@ -79,6 +79,7 @@ export class LevelDocumentProvider implements vscode.TextDocumentContentProvider
         }
         this.workingFiles.set(fileUri.toString(), { project, repoPath, level, side: 'after' });
         this.shown.set(fileUri.toString(), document);
+        this.buildEmitter.fire(fileUri);
         return fileUri;
     }
 
@@ -106,9 +107,14 @@ export class LevelDocumentProvider implements vscode.TextDocumentContentProvider
         }));
     }
 
+    private isAddedFileOpen(key: string): boolean {
+        return this.shown.get(key)?.isBeforeMissing === true && vscode.window.tabGroups.all.some(group =>
+            group.tabs.some(tab => tab.input instanceof vscode.TabInputText && tab.input.uri.toString() === key));
+    }
+
     private dropClosedWorkingFiles(): void {
         for (const [key, address] of this.workingFiles) {
-            if (!this.isDiffOpen(vscode.Uri.parse(key), address)) {
+            if (!this.isDiffOpen(vscode.Uri.parse(key), address) && !this.isAddedFileOpen(key)) {
                 this.workingFiles.delete(key);
                 this.shown.delete(key);
             }
