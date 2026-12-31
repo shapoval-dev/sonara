@@ -7,8 +7,20 @@ import { LEVEL_LABELS, LevelDocument, LevelDocumentSideName, ReviewLevel } from 
 import { BinarySide, BinarySideContent, buildBinaryDiffHtml } from './binary-diff-html';
 
 const VIEW_TYPE = 'sonara.review.binaryDiff';
+const IMAGE_CHANGES_SHOWN_KEY = 'sonara.review.imageChangesShown';
 const PLAYABLE_COPY_SUFFIX = '.preview.mp4';
 const NOT_KEPT = `not kept: accepted before Sonara kept copies of binary files, or larger than ${MAX_BINARY_COPY_BYTES / 1024 / 1024} MB`;
+
+interface ImageChangesShownMessage {
+    type: 'imageChangesShown';
+    isShown: boolean;
+}
+
+function isImageChangesShownMessage(message: unknown): message is ImageChangesShownMessage {
+    return typeof message === 'object' && message !== null
+        && 'type' in message && message.type === 'imageChangesShown'
+        && 'isShown' in message && typeof message.isShown === 'boolean';
+}
 
 function folderName(repoPath: string): string {
     return repoPath.replace(/[^\w.-]+/g, '-');
@@ -22,6 +34,7 @@ export class BinaryLevelPreview implements vscode.Disposable {
     constructor(
         private readonly root: vscode.Uri,
         private readonly transcoder: PreviewAudioTranscoder,
+        private readonly memory: vscode.Memento,
     ) {}
 
     async clear(): Promise<void> {
@@ -41,7 +54,13 @@ export class BinaryLevelPreview implements vscode.Disposable {
         const sides: BinarySide[] = isAdded
             ? [after]
             : [{ label: 'Before', content: await this.sideContent(panel.webview, repoPath, level, 'before', name, document) }, after];
-        panel.webview.html = buildBinaryDiffHtml(panel.title, name, sides, panel.webview.cspSource);
+        panel.webview.html = buildBinaryDiffHtml(
+            panel.title,
+            name,
+            sides,
+            panel.webview.cspSource,
+            this.memory.get<boolean>(IMAGE_CHANGES_SHOWN_KEY, true),
+        );
     }
 
     fileIn(tab: vscode.TabInputWebview): vscode.Uri | null {
@@ -64,6 +83,11 @@ export class BinaryLevelPreview implements vscode.Disposable {
             { viewColumn: vscode.ViewColumn.Active, preserveFocus: true },
             { localResourceRoots: [this.root], enableScripts: true },
         );
+        panel.webview.onDidReceiveMessage((message: unknown) => {
+            if (isImageChangesShownMessage(message)) {
+                void this.memory.update(IMAGE_CHANGES_SHOWN_KEY, message.isShown);
+            }
+        });
         panel.onDidDispose(() => {
             if (this.panel === panel) {
                 this.panel = undefined;

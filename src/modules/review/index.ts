@@ -142,6 +142,7 @@ export function registerReviewModule(context: vscode.ExtensionContext, catalog: 
     const binaryPreview = new BinaryLevelPreview(
         vscode.Uri.joinPath(context.globalStorageUri, 'review-binary-preview'),
         new PreviewAudioTranscoder(logger),
+        context.globalState,
     );
     void binaryPreview.clear();
     const opener = new ReviewDiffOpener(documents, new DiffCodeLensPrompt(context.globalState, logger), services, binaryPreview);

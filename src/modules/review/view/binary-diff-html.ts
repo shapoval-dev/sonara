@@ -3,8 +3,9 @@ import { mediaKind, isPlayer, MediaKind } from '../../../shared/media/media-kind
 import { escapeHtml, renderMedia, renderNote } from '../../../shared/media/media-player-html';
 import { buildWebviewHtml } from '../../../shared/webview/html-template';
 import { MEDIA_DIMENSIONS_SCRIPT } from './binary-media-dimensions-script';
-import { MEDIA_ZOOM_BAR, MEDIA_ZOOM_SCRIPT, MEDIA_ZOOM_STYLES } from './binary-media-zoom-script';
+import { MEDIA_ZOOM_SCRIPT, MEDIA_ZOOM_STYLES, renderZoomBar } from './binary-media-zoom-script';
 import { PLAYER_SYNC_SCRIPT } from './binary-player-sync-script';
+import { IMAGE_CHANGES_SCRIPT, IMAGE_CHANGES_STYLES, renderImageChangesToggle } from './image-changes-script';
 
 export type BinarySideContent =
     | { kind: 'file'; source: string; bytes: number; notice?: string }
@@ -44,16 +45,23 @@ function renderSide(side: BinarySide, kind: MediaKind): string {
 </section>`;
 }
 
-export function buildBinaryDiffHtml(title: string, fileName: string, sides: readonly BinarySide[], mediaSource: string): string {
+export function buildBinaryDiffHtml(
+    title: string,
+    fileName: string,
+    sides: readonly BinarySide[],
+    mediaSource: string,
+    areImageChangesShown: boolean,
+): string {
     const kind = mediaKind(fileName);
     const isZoomable = kind === 'image' || kind === 'video';
+    const isImagePair = kind === 'image' && sides.length === 2 && sides.every(side => side.content.kind === 'file');
     const classes = ['sides', ...(sides.length === 1 ? ['single'] : []), ...(isZoomable ? ['zoomable'] : [])].join(' ');
     const main = `<main class="${classes}">${sides.map(side => renderSide(side, kind)).join('')}</main>`;
     return buildWebviewHtml({
         title: escapeHtml(title),
-        body: isZoomable ? `${MEDIA_ZOOM_BAR}${main}` : main,
-        extraStyles: isZoomable ? `${STYLES}${MEDIA_ZOOM_STYLES}` : STYLES,
-        script: `${isZoomable ? `${MEDIA_DIMENSIONS_SCRIPT}${MEDIA_ZOOM_SCRIPT}` : ''}${isPlayer(kind) ? PLAYER_SYNC_SCRIPT : ''}`,
+        body: isZoomable ? `${renderZoomBar(isImagePair ? renderImageChangesToggle(areImageChangesShown) : '')}${main}` : main,
+        extraStyles: `${STYLES}${isZoomable ? MEDIA_ZOOM_STYLES : ''}${isImagePair ? IMAGE_CHANGES_STYLES : ''}`,
+        script: `${isZoomable ? `${MEDIA_DIMENSIONS_SCRIPT}${MEDIA_ZOOM_SCRIPT}` : ''}${isPlayer(kind) ? PLAYER_SYNC_SCRIPT : ''}${isImagePair ? IMAGE_CHANGES_SCRIPT : ''}`,
         mediaSource,
     });
 }

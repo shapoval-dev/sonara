@@ -14,13 +14,16 @@ export const MEDIA_ZOOM_STYLES = `
 .zoom-level { min-width: 48px; text-align: center; color: var(--vscode-descriptionForeground); }
 `;
 
-export const MEDIA_ZOOM_BAR = `<div class="zoom-bar">
+export function renderZoomBar(extraControls: string): string {
+    return `<div class="zoom-bar">
 <button type="button" data-zoom="out" title="Zoom Out">-</button>
 <span class="zoom-level"></span>
 <button type="button" data-zoom="in" title="Zoom In">+</button>
 <button type="button" data-zoom="fit" title="Fit to Window">Fit</button>
 <button type="button" data-zoom="actual" title="Actual Size">100%</button>
+${extraControls}
 </div>`;
+}
 
 export const MEDIA_ZOOM_SCRIPT = `
 (() => {
