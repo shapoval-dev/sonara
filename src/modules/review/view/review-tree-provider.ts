@@ -287,12 +287,9 @@ export class ReviewTreeProvider implements vscode.TreeDataProvider<ReviewNode>, 
     private levelItem(node: LevelNode): vscode.TreeItem {
         const level = node.level;
         const key = levelKey(node.project, level);
-        const states = collectStates(node);
-        const summary = summarizeLevel(states);
+        const summary = summarizeLevel(collectStates(node));
         const isExpanded = this.expansion.isExpanded(key, level === 'new');
-        const state = states.length === 0
-            ? vscode.TreeItemCollapsibleState.None
-            : isExpanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed;
+        const state = isExpanded ? vscode.TreeItemCollapsibleState.Expanded : vscode.TreeItemCollapsibleState.Collapsed;
         const item = new vscode.TreeItem(LEVEL_LABELS[level], state);
         item.id = this.expansion.itemId(key);
         item.description = describeLevel(summary);
